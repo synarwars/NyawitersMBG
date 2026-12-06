@@ -77,10 +77,14 @@ jobs:
           MODULE="$PROJECT_DIR/privileged"
           KOTLIN_DIR="$MODULE/src/main/kotlin"
 
-          AIDL_SOURCE="$GITHUB_WORKSPACE/IPrivilegedService.aidl"
+          # Lokasi AIDL yang benar di repository hasil checkout.
+          AIDL_SOURCE="$GITHUB_WORKSPACE/privileged/src/main/aidl/dev/nyawit/mbg/privileged/IPrivilegedService.aidl"
 
           if [ ! -f "$AIDL_SOURCE" ]; then
-            echo "ERROR: IPrivilegedService.aidl tidak ditemukan."
+            echo "ERROR: AIDL tidak ditemukan di:"
+            echo "$AIDL_SOURCE"
+            echo "Isi folder privileged:"
+            find "$GITHUB_WORKSPACE/privileged" -type f || true
             exit 1
           fi
 
@@ -132,7 +136,9 @@ jobs:
           )
 
           if count == 0:
-              raise SystemExit("ERROR: Package declaration AIDL tidak ditemukan.")
+              raise SystemExit(
+                  "ERROR: Package declaration AIDL tidak ditemukan."
+              )
 
           with open(target, "w", encoding="utf-8") as f:
               f.write(content)
@@ -156,17 +162,16 @@ jobs:
 
           if [ -f "$MODULE/build.gradle.kts" ]; then
             FILE="$MODULE/build.gradle.kts"
-            ENABLE_LINE="aidl = true"
           elif [ -f "$MODULE/build.gradle" ]; then
             FILE="$MODULE/build.gradle"
-            ENABLE_LINE="aidl true"
           else
             echo "ERROR: Gradle file privileged tidak ditemukan."
             exit 1
           fi
 
           if ! grep -q 'aidl[[:space:]]*=[[:space:]]*true\|aidl true' "$FILE"; then
-            cat >> "$FILE" <<'EOF'
+            if [[ "$FILE" == *.kts ]]; then
+              cat >> "$FILE" <<'EOF'
 
           android {
               buildFeatures {
@@ -174,6 +179,16 @@ jobs:
               }
           }
           EOF
+            else
+              cat >> "$FILE" <<'EOF'
+
+          android {
+              buildFeatures {
+                  aidl true
+              }
+          }
+          EOF
+            fi
           fi
 
           echo "AIDL build feature:"
@@ -274,6 +289,7 @@ jobs:
 
           echo "----- Gradle files -----"
           test -f "$PROJECT_DIR/gradlew"
+
           test -f "$PROJECT_DIR/privileged/build.gradle.kts" \
             || test -f "$PROJECT_DIR/privileged/build.gradle"
 
@@ -331,10 +347,12 @@ jobs:
           APK_DIR="$PROJECT_DIR/app/build/outputs/apk/debug"
 
           echo "----- APK files -----"
-          find "$APK_DIR" -maxdepth 1 -type f -name '*.apk' -print
 
-          APK="$(find "$APK_DIR" -maxdepth 1 -type f \
-            -name '*.apk' -print -quit)"
+          find "$APK_DIR" -maxdepth 1 \
+            -type f -name '*.apk' -print
+
+          APK="$(find "$APK_DIR" -maxdepth 1 \
+            -type f -name '*.apk' -print -quit)"
 
           if [ -z "$APK" ]; then
             echo "ERROR: APK tidak berhasil dibuat."
