@@ -34,16 +34,18 @@ jobs:
         run: |
           set -euo pipefail
 
-          if [ ! -x "$ANDROID_SDK_ROOT/cmdline-tools/16.0/bin/sdkmanager" ]; then
+          SDKMANAGER="$(find "$ANDROID_SDK_ROOT/cmdline-tools" \
+            -type f -name sdkmanager 2>/dev/null | head -n 1)"
+
+          if [ -z "$SDKMANAGER" ]; then
             echo "ERROR: sdkmanager tidak ditemukan."
-            find /usr/local/lib/android/sdk -name sdkmanager -type f
+            find "$ANDROID_SDK_ROOT" -maxdepth 5 -type f -name sdkmanager
             exit 1
           fi
 
-          echo "$ANDROID_SDK_ROOT/cmdline-tools/16.0/bin" >> "$GITHUB_PATH"
+          echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
           echo "$ANDROID_SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
-
-          SDKMANAGER="$ANDROID_SDK_ROOT/cmdline-tools/16.0/bin/sdkmanager"
 
           yes | "$SDKMANAGER" --sdk_root="$ANDROID_SDK_ROOT" --licenses || true
 
@@ -146,9 +148,7 @@ jobs:
           )
 
           if "/opt/homebrew/" in s:
-              raise SystemExit(
-                  "ERROR: Masih ada path SDK macOS di bootstrap/build.gradle.kts"
-              )
+              raise SystemExit("ERROR: Path SDK macOS masih ditemukan.")
 
           p.write_text(s, encoding="utf-8")
           print("Bootstrap SDK paths diperbarui.")
@@ -160,11 +160,6 @@ jobs:
           set -euo pipefail
 
           FILE="$PROJECT_DIR/privileged/build.gradle.kts"
-
-          if [ ! -f "$FILE" ]; then
-            echo "ERROR: privileged/build.gradle.kts tidak ditemukan."
-            exit 1
-          fi
 
           python3 - "$FILE" <<'PY'
           import sys
@@ -190,13 +185,11 @@ jobs:
           print("AIDL task ordering dikonfigurasi.")
           PY
 
-          echo "Daftar file AIDL:"
           find "$PROJECT_DIR/privileged/src/main/aidl" -type f -name '*.aidl'
 
       - name: Make Gradle wrapper executable
         shell: bash
         run: |
-          set -euo pipefail
           chmod +x "$PROJECT_DIR/gradlew"
 
       - name: Build Debug APK
@@ -230,7 +223,6 @@ jobs:
             exit 1
           fi
 
-          echo "APK berhasil dikumpulkan:"
           ls -lh "$GITHUB_WORKSPACE/artifacts"
 
       - name: Upload APK artifact
