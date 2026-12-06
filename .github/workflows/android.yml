@@ -69,6 +69,73 @@ jobs:
 
           echo "Project directory: $PROJECT_DIR"
 
+      # FIX: signing credentials tidak dimuat saat startup aplikasi.
+      - name: Fix APK signer startup crash
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          FILE="$PROJECT_DIR/patcher/src/main/kotlin/dev/kaos/kaosgfx/patcher/ApkPatcherEngine.kt"
+
+          if [ ! -f "$FILE" ]; then
+            echo "::error::ApkPatcherEngine.kt tidak ditemukan."
+            exit 1
+          fi
+
+          python3 - "$FILE" <<'PY'
+          import pathlib
+          import sys
+
+          path = pathlib.Path(sys.argv[1])
+          source = path.read_text(encoding="utf-8")
+
+          old = """class ApkPatcherEngine(
+              private val credentials: ApkSignerUtil.SignerCredentials = ApkSignerUtil.loadDefaultCredentials()
+          ) {"""
+
+          new = """class ApkPatcherEngine(
+              private val providedCredentials: ApkSignerUtil.SignerCredentials? = null
+          ) {
+              private val signingCredentials: ApkSignerUtil.SignerCredentials by lazy(
+                  LazyThreadSafetyMode.SYNCHRONIZED
+              ) {
+                  providedCredentials ?: ApkSignerUtil.loadDefaultCredentials()
+              }"""
+
+          if old in source:
+              source = source.replace(old, new, 1)
+              print("Constructor berhasil diperbaiki.")
+          elif "private val signingCredentials:" in source:
+              print("Lazy signing sudah diterapkan.")
+          else:
+              raise SystemExit(
+                  "ERROR: Constructor asli tidak ditemukan. Build dihentikan."
+              )
+
+          count = source.count("credentials = credentials")
+
+          if count == 3:
+              source = source.replace(
+                  "credentials = credentials",
+                  "credentials = signingCredentials"
+              )
+              print("Tiga pemanggilan signing berhasil diperbaiki.")
+          elif count == 0 and "credentials = signingCredentials" in source:
+              print("Pemanggilan signing sudah diperbaiki.")
+          else:
+              raise SystemExit(
+                  f"ERROR: Jumlah pemanggilan signing tidak sesuai: {count}"
+              )
+
+          path.write_text(source, encoding="utf-8")
+
+          print("Startup crash fix berhasil diterapkan.")
+          PY
+
+          echo "----- Verifikasi perbaikan -----"
+          grep -n "signingCredentials" "$FILE"
+          grep -n "credentials = signingCredentials" "$FILE"
+
       - name: Match AIDL package with Kotlin package
         shell: bash
         run: |
@@ -77,7 +144,6 @@ jobs:
           MODULE="$PROJECT_DIR/privileged"
           KOTLIN_DIR="$MODULE/src/main/kotlin"
 
-          # Lokasi AIDL yang benar di repository hasil checkout.
           AIDL_SOURCE="$GITHUB_WORKSPACE/privileged/src/main/aidl/dev/nyawit/mbg/privileged/IPrivilegedService.aidl"
 
           if [ ! -f "$AIDL_SOURCE" ]; then
