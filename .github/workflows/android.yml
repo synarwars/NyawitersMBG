@@ -38,6 +38,10 @@ jobs:
             "ndk;27.2.12479018" \
             "cmake;3.31.6"
 
+          echo "ANDROID_HOME=$ANDROID_HOME"
+
+          test -x "$ANDROID_HOME/build-tools/36.0.0/d8"
+
       - name: Extract project source ZIP
         shell: bash
         run: |
@@ -52,7 +56,7 @@ jobs:
             -type f -name gradlew -print -quit)"
 
           if [ -z "$GRADLEW" ]; then
-            echo "ERROR: gradlew tidak ditemukan di dalam ZIP."
+            echo "ERROR: gradlew tidak ditemukan."
             exit 1
           fi
 
@@ -61,6 +65,8 @@ jobs:
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
           chmod +x "$GRADLEW"
+
+          echo "Project: $PROJECT_DIR"
 
       - name: Install AIDL interface
         shell: bash
@@ -72,15 +78,112 @@ jobs:
           TARGET="$PROJECT_DIR/privileged/src/main/aidl/dev/kaos/kaosgfx/privileged/IPrivilegedService.aidl"
 
           if [ ! -f "$SOURCE" ]; then
-            echo "ERROR: IPrivilegedService.aidl tidak ditemukan."
+            echo "ERROR: File AIDL tidak ditemukan."
             exit 1
           fi
 
           mkdir -p "$(dirname "$TARGET")"
-
           cp "$SOURCE" "$TARGET"
 
           echo "AIDL berhasil disalin."
+
+          echo "Memeriksa package AIDL:"
+          head -n 3 "$TARGET"
+
+      - name: Enable AIDL in privileged module
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          MODULE="$PROJECT_DIR/privileged"
+
+          if [ -f "$MODULE/build.gradle.kts" ]; then
+            FILE="$MODULE/build.gradle.kts"
+
+            cat >> "$FILE" <<'EOF'
+
+          // Enable Android Interface Definition Language.
+          android {
+              buildFeatures {
+                  aidl = true
+              }
+          }
+          EOF
+
+          elif [ -f "$MODULE/build.gradle" ]; then
+            FILE="$MODULE/build.gradle"
+
+            cat >> "$FILE" <<'EOF'
+
+          // Enable Android Interface Definition Language.
+          android {
+              buildFeatures {
+                  aidl true
+              }
+          }
+          EOF
+
+          else
+            echo "ERROR: File Gradle modul privileged tidak ditemukan."
+            exit 1
+          fi
+
+          echo "AIDL build feature diaktifkan:"
+          tail -n 12 "$FILE"
+
+      - name: Fix Android SDK path for Linux
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          python3 - "$PROJECT_DIR" "$ANDROID_HOME" <<'PY'
+          import os
+          import sys
+
+          root = sys.argv[1]
+          sdk = sys.argv[2]
+
+          old = "/opt/homebrew/share/android-commandlinetools"
+          changed = []
+
+          extensions = {
+              ".gradle", ".kts", ".properties",
+              ".xml", ".sh", ".py", ".txt"
+          }
+
+          for current, dirs, files in os.walk(root):
+              dirs[:] = [
+                  d for d in dirs
+                  if d not in {
+                      ".git", ".gradle", "build",
+                      ".idea", ".cxx"
+                  }
+              ]
+
+              for name in files:
+                  path = os.path.join(current, name)
+
+                  if os.path.splitext(name)[1] not in extensions:
+                      continue
+
+                  try:
+                      with open(path, "r", encoding="utf-8") as f:
+                          content = f.read()
+                  except (UnicodeDecodeError, OSError):
+                      continue
+
+                  if old in content:
+                      content = content.replace(old, sdk)
+
+                      with open(path, "w", encoding="utf-8") as f:
+                          f.write(content)
+
+                      changed.append(path)
+
+          print("Android SDK path diperiksa.")
+          for path in changed:
+              print("Path diperbaiki:", path)
+          PY
 
       - name: Prepare libadrenotools dependency
         shell: bash
@@ -108,27 +211,26 @@ jobs:
             --depth 1
 
           if [ ! -f "$LIB_DIR/lib/linkernsbypass/CMakeLists.txt" ]; then
-            echo "ERROR: Submodule linkernsbypass belum lengkap."
-            echo "Isi folder libadrenotools:"
-            ls -la "$LIB_DIR"
-            ls -la "$LIB_DIR/lib" || true
+            echo "ERROR: linkernsbypass tidak ditemukan."
             exit 1
           fi
 
-          echo "libadrenotools dan submodule berhasil disiapkan."
+          echo "Dependency native siap."
 
-      - name: Verify native dependencies
+      - name: Verify build configuration
         shell: bash
         run: |
           set -euo pipefail
 
-          echo "Memeriksa CMakeLists..."
+          echo "Memeriksa file penting..."
 
-          test -f "$PROJECT_DIR/bridge/src/main/cpp/CMakeLists.txt"
+          test -f "$PROJECT_DIR/privileged/src/main/aidl/dev/kaos/kaosgfx/privileged/IPrivilegedService.aidl"
+
           test -f "$PROJECT_DIR/third_party/libadrenotools/CMakeLists.txt"
-          test -f "$PROJECT_DIR/third_party/libadrenotools/lib/linkernsbypass/CMakeLists.txt"
 
-          echo "Semua file CMake ditemukan."
+          test -x "$ANDROID_HOME/build-tools/36.0.0/d8"
+
+          echo "Pemeriksaan selesai."
 
       - name: Build APK
         shell: bash
@@ -138,6 +240,7 @@ jobs:
           cd "$PROJECT_DIR"
 
           ./gradlew --no-daemon \
+            --stacktrace \
             :privileged:compileDebugAidl \
             :app:assembleDebug
 
