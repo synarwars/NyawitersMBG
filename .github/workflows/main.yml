@@ -14,7 +14,7 @@ jobs:
   build:
     name: Build NyawitersMBG
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
 
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
@@ -30,33 +30,14 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Configure Android SDK
-        run: |
-          echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
-          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" >> $GITHUB_ENV
-
-          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" \
-            -type f -name sdkmanager | sort -V | tail -n 1)
-
-          if [ -z "$SDKMANAGER" ]; then
-            echo "ERROR: sdkmanager not found"
-            exit 1
-          fi
-
-          echo "SDKMANAGER=$SDKMANAGER" >> $GITHUB_ENV
-          echo "$(dirname "$SDKMANAGER")" >> $GITHUB_PATH
-          echo "$ANDROID_HOME/platform-tools" >> $GITHUB_PATH
-
-          echo "SDK Manager: $SDKMANAGER"
-          "$SDKMANAGER" --version
-
-      - name: Accept Android Licenses
-        run: |
-          yes | "$SDKMANAGER" --licenses || true
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
 
       - name: Install Android Components
         run: |
-          "$SDKMANAGER" --install \
+          yes | sdkmanager --licenses || true
+
+          sdkmanager --install \
             "platform-tools" \
             "platforms;android-36" \
             "build-tools;36.0.0" \
@@ -69,7 +50,7 @@ jobs:
             -type f -iname "*.zip" | head -n 1)
 
           if [ -z "$ZIP_FILE" ]; then
-            echo "ERROR: Source ZIP not found"
+            echo "ERROR: ZIP source tidak ditemukan"
             exit 1
           fi
 
@@ -78,17 +59,13 @@ jobs:
           unzip -q "$ZIP_FILE" \
             -d "$RUNNER_TEMP/nyawiters-source"
 
-          echo "ZIP extracted successfully"
-
-      - name: Locate Android Project
+      - name: Locate Project
         run: |
           GRADLEW=$(find "$RUNNER_TEMP/nyawiters-source" \
             -type f -name gradlew | head -n 1)
 
           if [ -z "$GRADLEW" ]; then
-            echo "ERROR: gradlew not found in ZIP"
-            find "$RUNNER_TEMP/nyawiters-source" \
-              -maxdepth 4 -type f | head -n 150
+            echo "ERROR: gradlew tidak ditemukan"
             exit 1
           fi
 
@@ -98,38 +75,52 @@ jobs:
 
           chmod +x "$GRADLEW"
 
-          echo "Project: $PROJECT_DIR"
-
-      - name: Validate Project
+      - name: Download Native Dependencies
         run: |
           cd "$PROJECT_DIR"
 
-          if [ ! -d app ]; then
-            echo "ERROR: app directory missing"
-            exit 1
-          fi
+          mkdir -p third_party
 
-          if [ ! -f settings.gradle.kts ] && \
-             [ ! -f settings.gradle ]; then
-            echo "ERROR: Gradle settings missing"
-            exit 1
-          fi
+          if [ -d third_party/libadrenotools/.git ]; then
+            git -C third_party/libadrenotools \
+              submodule update --init --recursive
+          else
+            rm -rf third_party/libadrenotools
 
-          echo "Project validation passed"
-
-      - name: Prepare Native Dependencies
-        run: |
-          cd "$PROJECT_DIR"
-
-          if [ ! -f third_party/libadrenotools/CMakeLists.txt ]; then
-            mkdir -p third_party
-
-            git clone --depth 1 \
+            git clone \
+              --depth 1 \
+              --recurse-submodules \
+              --shallow-submodules \
               https://github.com/bylaws/libadrenotools.git \
               third_party/libadrenotools
           fi
 
-      - name: Configure Bootstrap SDK Paths
+          echo "=== CHECK SUBMODULES ==="
+
+          git -C third_party/libadrenotools \
+            submodule status --recursive
+
+          echo "=== CHECK REQUIRED CMAKE ==="
+
+          if [ ! -f third_party/libadrenotools/lib/linkernsbypass/CMakeLists.txt ]; then
+            echo "ERROR: linkernsbypass CMakeLists missing"
+            find third_party/libadrenotools -maxdepth 4 -type f
+            exit 1
+          fi
+
+          echo "Native dependencies validated"
+
+      - name: Validate Android Project
+        run: |
+          cd "$PROJECT_DIR"
+
+          test -d app
+          test -d bridge
+          test -f gradlew
+
+          echo "Project structure validated"
+
+      - name: Configure Bootstrap SDK
         run: |
           cd "$PROJECT_DIR"
 
@@ -140,54 +131,43 @@ jobs:
           p = Path("bootstrap/build.gradle.kts")
           s = p.read_text()
 
-          old_build = 'val buildToolsDir = "/opt/homebrew/share/android-commandlinetools/build-tools/36.0.0"'
-          new_build = 'val buildToolsDir = "${System.getenv("ANDROID_HOME")}/build-tools/36.0.0"'
+          s = s.replace(
+              '"/opt/homebrew/share/android-commandlinetools/build-tools/36.0.0"',
+              '"${System.getenv("ANDROID_HOME")}/build-tools/36.0.0"'
+          )
 
-          old_jar = 'val androidJar = "/opt/homebrew/share/android-commandlinetools/platforms/android-36/android.jar"'
-          new_jar = 'val androidJar = "${System.getenv("ANDROID_HOME")}/platforms/android-36/android.jar"'
-
-          s = s.replace(old_build, new_build)
-          s = s.replace(old_jar, new_jar)
+          s = s.replace(
+              '"/opt/homebrew/share/android-commandlinetools/platforms/android-36/android.jar"',
+              '"${System.getenv("ANDROID_HOME")}/platforms/android-36/android.jar"'
+          )
 
           p.write_text(s)
-          print("Bootstrap SDK configuration checked")
           PY
           fi
-
-      - name: Check Gradle
-        run: |
-          cd "$PROJECT_DIR"
-          ./gradlew --version
 
       - name: Build NyawitersMBG
         run: |
           cd "$PROJECT_DIR"
 
+          set -o pipefail
+
           ./gradlew \
             --no-daemon \
             --stacktrace \
+            --info \
             testDebugUnitTest \
-            :app:assembleDebug
+            :app:assembleDebug \
+            2>&1 | tee "$RUNNER_TEMP/nyawiters-build.log"
 
       - name: Verify APK
         if: success()
         run: |
           APK_DIR="$PROJECT_DIR/app/build/outputs/apk"
 
-          if [ ! -d "$APK_DIR" ]; then
-            echo "ERROR: APK output directory missing"
-            exit 1
-          fi
-
           find "$APK_DIR" -type f -name "*.apk"
 
-          APK_COUNT=$(find "$APK_DIR" \
-            -type f -name "*.apk" | wc -l)
-
-          if [ "$APK_COUNT" -eq 0 ]; then
-            echo "ERROR: No APK generated"
-            exit 1
-          fi
+          test -n "$(find "$APK_DIR" \
+            -type f -name "*.apk")"
 
       - name: Upload NyawitersMBG APK
         if: success()
@@ -198,13 +178,14 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Upload Build Error Logs
+      - name: Upload Build Diagnostics
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: NyawitersMBG-Build-Logs
+          name: NyawitersMBG-V4-Error-Logs
           path: |
             ${{ env.PROJECT_DIR }}/**/build/reports/
-            ${{ env.PROJECT_DIR }}/**/build/outputs/logs/
+            ${{ env.PROJECT_DIR }}/**/CMakeFiles/CMakeError.log
+            ${{ runner.temp }}/nyawiters-build.log
           if-no-files-found: ignore
           retention-days: 7
