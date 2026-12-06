@@ -15,6 +15,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
 
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -25,25 +29,32 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK components
+      - name: Configure Android SDK
         shell: bash
         run: |
           set -euo pipefail
 
-          sdkmanager --install \
+          if [ ! -x "$ANDROID_SDK_ROOT/cmdline-tools/16.0/bin/sdkmanager" ]; then
+            echo "ERROR: sdkmanager tidak ditemukan."
+            find /usr/local/lib/android/sdk -name sdkmanager -type f
+            exit 1
+          fi
+
+          echo "$ANDROID_SDK_ROOT/cmdline-tools/16.0/bin" >> "$GITHUB_PATH"
+          echo "$ANDROID_SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+
+          SDKMANAGER="$ANDROID_SDK_ROOT/cmdline-tools/16.0/bin/sdkmanager"
+
+          yes | "$SDKMANAGER" --sdk_root="$ANDROID_SDK_ROOT" --licenses || true
+
+          "$SDKMANAGER" --sdk_root="$ANDROID_SDK_ROOT" --install \
             "platform-tools" \
             "platforms;android-36" \
             "build-tools;36.0.0" \
             "ndk;27.2.12479018" \
             "cmake;3.31.6"
 
-          yes | sdkmanager --licenses >/dev/null || true
-
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
+          echo "Android SDK siap."
 
       - name: Extract source ZIP
         shell: bash
@@ -98,8 +109,8 @@ jobs:
           fi
 
           if [ ! -f "$THIRD_PARTY/libadrenotools/lib/linkernsbypass/CMakeLists.txt" ]; then
-            echo "ERROR: CMakeLists linkernsbypass masih tidak ditemukan."
-            find "$THIRD_PARTY/libadrenotools" -maxdepth 4 -name CMakeLists.txt
+            echo "ERROR: CMakeLists linkernsbypass tidak ditemukan."
+            find "$THIRD_PARTY/libadrenotools" -maxdepth 5 -name CMakeLists.txt
             exit 1
           fi
 
@@ -124,26 +135,23 @@ jobs:
           p = Path(sys.argv[1])
           s = p.read_text(encoding="utf-8")
 
-          old_build = 'val buildToolsDir = "/opt/homebrew/share/android-commandlinetools/build-tools/36.0.0"'
-          old_jar = 'val androidJar = "/opt/homebrew/share/android-commandlinetools/platforms/android-36/android.jar"'
+          s = s.replace(
+              'val buildToolsDir = "/opt/homebrew/share/android-commandlinetools/build-tools/36.0.0"',
+              'val buildToolsDir = "${System.getenv("ANDROID_SDK_ROOT")}/build-tools/36.0.0"'
+          )
 
-          new_lines = '''val sdkRoot = System.getenv("ANDROID_SDK_ROOT")
-              ?: System.getenv("ANDROID_HOME")
-              ?: throw GradleException("Android SDK path not found")
-          val buildToolsDir = "$sdkRoot/build-tools/36.0.0"
-          val androidJar = "$sdkRoot/platforms/android-36/android.jar"'''
+          s = s.replace(
+              'val androidJar = "/opt/homebrew/share/android-commandlinetools/platforms/android-36/android.jar"',
+              'val androidJar = "${System.getenv("ANDROID_SDK_ROOT")}/platforms/android-36/android.jar"'
+          )
 
-          if old_build in s and old_jar in s:
-              s = s.replace(
-                  old_build + "\n    " + old_jar,
-                  new_lines
+          if "/opt/homebrew/" in s:
+              raise SystemExit(
+                  "ERROR: Masih ada path SDK macOS di bootstrap/build.gradle.kts"
               )
-          else:
-              s = s.replace(old_build, 'val buildToolsDir = "${System.getenv("ANDROID_SDK_ROOT")}/build-tools/36.0.0"')
-              s = s.replace(old_jar, 'val androidJar = "${System.getenv("ANDROID_SDK_ROOT")}/platforms/android-36/android.jar"')
 
           p.write_text(s, encoding="utf-8")
-          print("Bootstrap SDK paths updated.")
+          print("Bootstrap SDK paths diperbarui.")
           PY
 
       - name: Prepare AIDL compilation
@@ -179,10 +187,10 @@ jobs:
           """
 
           p.write_text(s, encoding="utf-8")
-          print("AIDL task ordering configured.")
+          print("AIDL task ordering dikonfigurasi.")
           PY
 
-          echo "AIDL source:"
+          echo "Daftar file AIDL:"
           find "$PROJECT_DIR/privileged/src/main/aidl" -type f -name '*.aidl'
 
       - name: Make Gradle wrapper executable
