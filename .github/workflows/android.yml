@@ -107,7 +107,8 @@ jobs:
         run: |
           set -euo pipefail
 
-          TARGET="$PROJECT_DIR/bridge/src/main/cpp/third_party/libadrenotools"
+          # FIX: Lokasi dependency harus berada di root project
+          TARGET="$PROJECT_DIR/third_party/libadrenotools"
 
           if [ ! -f "$TARGET/CMakeLists.txt" ]; then
             mkdir -p "$(dirname "$TARGET")"
@@ -115,6 +116,11 @@ jobs:
             git clone --recurse-submodules \
               https://github.com/bylaws/libadrenotools.git \
               "$TARGET"
+          fi
+
+          if [ ! -f "$TARGET/CMakeLists.txt" ]; then
+            echo "ERROR: libadrenotools tidak berhasil disiapkan."
+            exit 1
           fi
 
       - name: Fix Android SDK paths in bootstrap build
