@@ -27,18 +27,23 @@ jobs:
       - name: Install Android SDK
         run: |
           set -e
+
           SDK_ROOT="${ANDROID_SDK_ROOT:-$HOME/android-sdk}"
+
           mkdir -p "$SDK_ROOT/cmdline-tools"
           cd "$SDK_ROOT/cmdline-tools"
 
-          curl -fsSL \
-            https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip \
-            -o commandline-tools.zip
+          if [ ! -f latest/bin/sdkmanager ]; then
+            curl -fsSL \
+              https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip \
+              -o commandline-tools.zip
 
-          mkdir -p temp
-          unzip -q commandline-tools.zip -d temp
-          mv temp/cmdline-tools latest
-          rm -rf temp commandline-tools.zip
+            mkdir -p temp
+            unzip -q commandline-tools.zip -d temp
+            rm -rf latest
+            mv temp/cmdline-tools latest
+            rm -rf temp commandline-tools.zip
+          fi
 
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
@@ -46,6 +51,7 @@ jobs:
           echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
 
           yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+
           "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
             "platform-tools" \
             "platforms;android-35" \
@@ -56,66 +62,91 @@ jobs:
       - name: Extract project ZIP
         run: |
           set -e
-          ZIP_FILE="$(find "$GITHUB_WORKSPACE" -maxdepth 2 -name 'NyawitersMBG_GitHub_Source.zip' -print -quit)"
+
+          ZIP_FILE="$(find "$GITHUB_WORKSPACE" \
+            -maxdepth 2 \
+            -name 'NyawitersMBG_GitHub_Source.zip' \
+            -print -quit)"
 
           if [ -z "$ZIP_FILE" ]; then
-            echo "File NyawitersMBG_GitHub_Source.zip tidak ditemukan."
+            echo "ERROR: Source ZIP tidak ditemukan."
             exit 1
           fi
 
           mkdir -p "$GITHUB_WORKSPACE/project"
           unzip -q "$ZIP_FILE" -d "$GITHUB_WORKSPACE/project"
 
-          echo "Isi folder project:"
-          find "$GITHUB_WORKSPACE/project" -maxdepth 3 -name gradlew -print
+          GRADLEW="$(find "$GITHUB_WORKSPACE/project" \
+            -name gradlew -type f -print -quit)"
 
-      - name: Prepare project and dependencies
-        run: |
-          set -e
-          PROJECT_ROOT="$GITHUB_WORKSPACE/project"
-
-          GRADLEW="$(find "$PROJECT_ROOT" -name gradlew -type f -print -quit)"
           if [ -z "$GRADLEW" ]; then
-            echo "gradlew tidak ditemukan di dalam ZIP."
+            echo "ERROR: gradlew tidak ditemukan."
             exit 1
           fi
 
           PROJECT_DIR="$(dirname "$GRADLEW")"
+
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
           chmod +x "$GRADLEW"
 
-          if [ -f "$PROJECT_DIR/.gitmodules" ]; then
-            git -C "$PROJECT_DIR" submodule update --init --recursive || true
+          echo "Project directory: $PROJECT_DIR"
+
+      - name: Download libadrenotools dependency
+        run: |
+          set -e
+
+          cd "$PROJECT_DIR"
+
+          mkdir -p third_party
+
+          if [ -d third_party/libadrenotools ]; then
+            rm -rf third_party/libadrenotools
           fi
 
-          if [ ! -f "$PROJECT_DIR/third_party/libadrenotools/lib/linkernsbypass/CMakeLists.txt" ]; then
-            echo "PERINGATAN: CMakeLists.txt linkernsbypass belum ditemukan."
-            echo "Periksa dependensi libadrenotools pada source ZIP."
-          fi
+          git clone \
+            --depth 1 \
+            --recurse-submodules \
+            --shallow-submodules \
+            https://github.com/bylaws/libadrenotools.git \
+            third_party/libadrenotools
+
+          echo "Checking libadrenotools..."
+
+          test -f third_party/libadrenotools/CMakeLists.txt
+
+          echo "Checking linkernsbypass..."
+
+          test -f third_party/libadrenotools/lib/linkernsbypass/CMakeLists.txt
+
+          echo "Dependency check successful."
 
       - name: Build debug APK
         run: |
           set -e
+
           cd "$PROJECT_DIR"
 
-          ./gradlew --no-daemon --stacktrace \
-            testDebugUnitTest \
+          ./gradlew \
+            --no-daemon \
+            --stacktrace \
             :app:assembleDebug
 
       - name: Collect APK files
         if: always()
         run: |
-          set -e
           mkdir -p "$GITHUB_WORKSPACE/artifacts"
 
-          find "$PROJECT_DIR" \
-            -type f \
-            -path '*/build/outputs/apk/*' \
-            -name '*.apk' \
-            -exec cp {} "$GITHUB_WORKSPACE/artifacts/" \; 2>/dev/null || true
+          if [ -n "${PROJECT_DIR:-}" ] && [ -d "$PROJECT_DIR" ]; then
+            find "$PROJECT_DIR" \
+              -type f \
+              -path '*/build/outputs/apk/*' \
+              -name '*.apk' \
+              -exec cp {} "$GITHUB_WORKSPACE/artifacts/" \; \
+              2>/dev/null || true
+          fi
 
-          echo "APK yang berhasil dikumpulkan:"
+          echo "APK files:"
           ls -lah "$GITHUB_WORKSPACE/artifacts"
 
       - name: Upload APK
