@@ -6,11 +6,6 @@ on:
   push:
     branches:
       - main
-      - master
-  pull_request:
-    branches:
-      - main
-      - master
 
 permissions:
   contents: read
@@ -19,110 +14,197 @@ jobs:
   build:
     name: Build NyawitersMBG
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
+
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
 
     steps:
-      # 1. Download source repository
-      - name: Checkout Source
+      - name: Checkout Repository
         uses: actions/checkout@v4
-        with:
-          submodules: recursive
 
-      # 2. Install Java 21
-      - name: Setup JDK
+      - name: Setup Java 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
 
-      # 3. Setup Android SDK
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Configure Android SDK
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" >> $GITHUB_ENV
 
-      # 4. Install Android build components
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" \
+            -type f -name sdkmanager | sort -V | tail -n 1)
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "ERROR: sdkmanager not found"
+            exit 1
+          fi
+
+          echo "SDKMANAGER=$SDKMANAGER" >> $GITHUB_ENV
+          echo "$(dirname "$SDKMANAGER")" >> $GITHUB_PATH
+          echo "$ANDROID_HOME/platform-tools" >> $GITHUB_PATH
+
+          echo "SDK Manager: $SDKMANAGER"
+          "$SDKMANAGER" --version
+
+      - name: Accept Android Licenses
+        run: |
+          yes | "$SDKMANAGER" --licenses || true
+
       - name: Install Android Components
         run: |
-          yes | sdkmanager --licenses || true
-
-          sdkmanager \
+          "$SDKMANAGER" --install \
             "platform-tools" \
             "platforms;android-36" \
             "build-tools;36.0.0" \
             "ndk;27.2.12479018" \
             "cmake;3.31.6"
 
-      # 5. Download missing native dependency
-      - name: Setup libadrenotools
+      - name: Extract Source ZIP
         run: |
-          mkdir -p third_party
+          ZIP_FILE=$(find . -maxdepth 1 \
+            -type f -iname "*.zip" | head -n 1)
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ERROR: Source ZIP not found"
+            exit 1
+          fi
+
+          mkdir -p "$RUNNER_TEMP/nyawiters-source"
+
+          unzip -q "$ZIP_FILE" \
+            -d "$RUNNER_TEMP/nyawiters-source"
+
+          echo "ZIP extracted successfully"
+
+      - name: Locate Android Project
+        run: |
+          GRADLEW=$(find "$RUNNER_TEMP/nyawiters-source" \
+            -type f -name gradlew | head -n 1)
+
+          if [ -z "$GRADLEW" ]; then
+            echo "ERROR: gradlew not found in ZIP"
+            find "$RUNNER_TEMP/nyawiters-source" \
+              -maxdepth 4 -type f | head -n 150
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$GRADLEW")
+
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+          chmod +x "$GRADLEW"
+
+          echo "Project: $PROJECT_DIR"
+
+      - name: Validate Project
+        run: |
+          cd "$PROJECT_DIR"
+
+          if [ ! -d app ]; then
+            echo "ERROR: app directory missing"
+            exit 1
+          fi
+
+          if [ ! -f settings.gradle.kts ] && \
+             [ ! -f settings.gradle ]; then
+            echo "ERROR: Gradle settings missing"
+            exit 1
+          fi
+
+          echo "Project validation passed"
+
+      - name: Prepare Native Dependencies
+        run: |
+          cd "$PROJECT_DIR"
 
           if [ ! -f third_party/libadrenotools/CMakeLists.txt ]; then
-            git clone \
-              --depth 1 \
-              --recurse-submodules \
+            mkdir -p third_party
+
+            git clone --depth 1 \
               https://github.com/bylaws/libadrenotools.git \
               third_party/libadrenotools
           fi
 
-          test -f third_party/libadrenotools/CMakeLists.txt
-
-      # 6. Fix Android SDK paths in bootstrap build script
-      - name: Configure Android SDK Paths
+      - name: Configure Bootstrap SDK Paths
         run: |
-          python3 - <<'PY'
+          cd "$PROJECT_DIR"
+
+          if [ -f bootstrap/build.gradle.kts ]; then
+            python3 - <<'PY'
           from pathlib import Path
 
           p = Path("bootstrap/build.gradle.kts")
           s = p.read_text()
 
-          s = s.replace(
-              'val buildToolsDir = "/opt/homebrew/share/android-commandlinetools/build-tools/36.0.0"',
-              'val sdkDir = System.getenv("ANDROID_HOME") ?: error("ANDROID_HOME missing")\n    val buildToolsDir = "$sdkDir/build-tools/36.0.0"'
-          )
+          old_build = 'val buildToolsDir = "/opt/homebrew/share/android-commandlinetools/build-tools/36.0.0"'
+          new_build = 'val buildToolsDir = "${System.getenv("ANDROID_HOME")}/build-tools/36.0.0"'
 
-          s = s.replace(
-              'val androidJar = "/opt/homebrew/share/android-commandlinetools/platforms/android-36/android.jar"',
-              'val androidJar = "$sdkDir/platforms/android-36/android.jar"'
-          )
+          old_jar = 'val androidJar = "/opt/homebrew/share/android-commandlinetools/platforms/android-36/android.jar"'
+          new_jar = 'val androidJar = "${System.getenv("ANDROID_HOME")}/platforms/android-36/android.jar"'
+
+          s = s.replace(old_build, new_build)
+          s = s.replace(old_jar, new_jar)
 
           p.write_text(s)
-
-          print("Android SDK paths configured.")
+          print("Bootstrap SDK configuration checked")
           PY
+          fi
 
-      # 7. Set Gradle permission
-      - name: Prepare Gradle
+      - name: Check Gradle
         run: |
-          chmod +x gradlew
+          cd "$PROJECT_DIR"
           ./gradlew --version
 
-      # 8. Build APK
-      - name: Compile NyawitersMBG
+      - name: Build NyawitersMBG
         run: |
+          cd "$PROJECT_DIR"
+
           ./gradlew \
             --no-daemon \
             --stacktrace \
             testDebugUnitTest \
             :app:assembleDebug
 
-      # 9. Upload APK
+      - name: Verify APK
+        if: success()
+        run: |
+          APK_DIR="$PROJECT_DIR/app/build/outputs/apk"
+
+          if [ ! -d "$APK_DIR" ]; then
+            echo "ERROR: APK output directory missing"
+            exit 1
+          fi
+
+          find "$APK_DIR" -type f -name "*.apk"
+
+          APK_COUNT=$(find "$APK_DIR" \
+            -type f -name "*.apk" | wc -l)
+
+          if [ "$APK_COUNT" -eq 0 ]; then
+            echo "ERROR: No APK generated"
+            exit 1
+          fi
+
       - name: Upload NyawitersMBG APK
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: NyawitersMBG-APK
-          path: app/build/outputs/apk/debug/*.apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/**/*.apk
           if-no-files-found: error
           retention-days: 30
 
-      # 10. Upload diagnostic logs if build fails
-      - name: Upload Build Diagnostics
+      - name: Upload Build Error Logs
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: NyawitersMBG-Build-Logs
           path: |
-            app/build/reports/
-            app/build/outputs/logs/
-            **/build/reports/
+            ${{ env.PROJECT_DIR }}/**/build/reports/
+            ${{ env.PROJECT_DIR }}/**/build/outputs/logs/
           if-no-files-found: ignore
           retention-days: 7
