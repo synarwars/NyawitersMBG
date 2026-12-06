@@ -18,8 +18,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Java 21
-        uses: actions/setup-java@v4
+      - name: Set up Java
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
@@ -28,125 +28,124 @@ jobs:
         run: |
           set -e
 
-          SDK_ROOT="${ANDROID_SDK_ROOT:-$HOME/android-sdk}"
+          SDK="$ANDROID_SDK_ROOT"
+          mkdir -p "$SDK/cmdline-tools"
 
-          mkdir -p "$SDK_ROOT/cmdline-tools"
-          cd "$SDK_ROOT/cmdline-tools"
-
-          if [ ! -f latest/bin/sdkmanager ]; then
+          if [ ! -f "$SDK/cmdline-tools/latest/bin/sdkmanager" ]; then
+            cd "$SDK/cmdline-tools"
             curl -fsSL \
               https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip \
-              -o commandline-tools.zip
-
+              -o tools.zip
             mkdir -p temp
-            unzip -q commandline-tools.zip -d temp
-            rm -rf latest
+            unzip -q tools.zip -d temp
             mv temp/cmdline-tools latest
-            rm -rf temp commandline-tools.zip
+            rm -rf temp tools.zip
           fi
 
-          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
-          echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses || true
 
-          yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses || true
-
-          "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" \
             "platform-tools" \
             "platforms;android-35" \
             "build-tools;35.0.0" \
+            "build-tools;36.0.0" \
             "cmake;3.31.6" \
             "ndk;27.2.12479018"
 
-      - name: Extract project ZIP
+      - name: Extract source ZIP
         run: |
           set -e
 
-          ZIP_FILE="$(find "$GITHUB_WORKSPACE" \
-            -maxdepth 2 \
-            -name 'NyawitersMBG_GitHub_Source.zip' \
-            -print -quit)"
+          ZIP="$(find "$GITHUB_WORKSPACE" -maxdepth 2 \
+            -name 'NyawitersMBG_GitHub_Source.zip' -print -quit)"
 
-          if [ -z "$ZIP_FILE" ]; then
-            echo "ERROR: Source ZIP tidak ditemukan."
-            exit 1
-          fi
+          test -n "$ZIP"
 
           mkdir -p "$GITHUB_WORKSPACE/project"
-          unzip -q "$ZIP_FILE" -d "$GITHUB_WORKSPACE/project"
+          unzip -q "$ZIP" -d "$GITHUB_WORKSPACE/project"
 
           GRADLEW="$(find "$GITHUB_WORKSPACE/project" \
             -name gradlew -type f -print -quit)"
 
-          if [ -z "$GRADLEW" ]; then
-            echo "ERROR: gradlew tidak ditemukan."
-            exit 1
-          fi
+          test -n "$GRADLEW"
 
           PROJECT_DIR="$(dirname "$GRADLEW")"
-
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
           chmod +x "$GRADLEW"
 
-          echo "Project directory: $PROJECT_DIR"
-
-      - name: Download libadrenotools dependency
+      - name: Prepare libadrenotools
         run: |
           set -e
-
           cd "$PROJECT_DIR"
 
           mkdir -p third_party
 
-          if [ -d third_party/libadrenotools ]; then
+          if [ ! -f third_party/libadrenotools/CMakeLists.txt ]; then
             rm -rf third_party/libadrenotools
+            git clone --depth 1 --recurse-submodules \
+              --shallow-submodules \
+              https://github.com/bylaws/libadrenotools.git \
+              third_party/libadrenotools
           fi
 
-          git clone \
-            --depth 1 \
-            --recurse-submodules \
-            --shallow-submodules \
-            https://github.com/bylaws/libadrenotools.git \
-            third_party/libadrenotools
-
-          echo "Checking libadrenotools..."
-
           test -f third_party/libadrenotools/CMakeLists.txt
-
-          echo "Checking linkernsbypass..."
-
           test -f third_party/libadrenotools/lib/linkernsbypass/CMakeLists.txt
 
-          echo "Dependency check successful."
+      - name: Fix hardcoded D8 path
+        run: |
+          set -e
+
+          SDK="$ANDROID_SDK_ROOT"
+          D8="$SDK/build-tools/36.0.0/d8"
+          TARGET="/opt/homebrew/share/android-commandlinetools/build-tools/36.0.0"
+
+          if [ ! -f "$D8" ]; then
+            echo "D8 tidak ditemukan: $D8"
+            exit 1
+          fi
+
+          mkdir -p "$TARGET"
+          ln -sf "$D8" "$TARGET/d8"
+
+          if [ -d "$SDK/build-tools/36.0.0/lib" ]; then
+            ln -sfn "$SDK/build-tools/36.0.0/lib" "$TARGET/lib"
+          fi
+
+          echo "D8 path:"
+          ls -l "$TARGET/d8"
+
+      - name: Check privileged AIDL sources
+        run: |
+          set -e
+          cd "$PROJECT_DIR"
+
+          echo "AIDL files:"
+          find privileged/src -type f -name '*.aidl' -print || true
+
+          echo "Checking IPrivilegedService:"
+          find privileged -iname '*IPrivilegedService*' -print || true
 
       - name: Build debug APK
         run: |
           set -e
-
           cd "$PROJECT_DIR"
 
-          ./gradlew \
-            --no-daemon \
-            --stacktrace \
+          ./gradlew --no-daemon --stacktrace \
             :app:assembleDebug
 
-      - name: Collect APK files
+      - name: Collect APK
         if: always()
         run: |
           mkdir -p "$GITHUB_WORKSPACE/artifacts"
 
-          if [ -n "${PROJECT_DIR:-}" ] && [ -d "$PROJECT_DIR" ]; then
-            find "$PROJECT_DIR" \
-              -type f \
-              -path '*/build/outputs/apk/*' \
-              -name '*.apk' \
-              -exec cp {} "$GITHUB_WORKSPACE/artifacts/" \; \
-              2>/dev/null || true
-          fi
+          find "$PROJECT_DIR" \
+            -type f \
+            -path '*/build/outputs/apk/*' \
+            -name '*.apk' \
+            -exec cp {} "$GITHUB_WORKSPACE/artifacts/" \; \
+            2>/dev/null || true
 
-          echo "APK files:"
           ls -lah "$GITHUB_WORKSPACE/artifacts"
 
       - name: Upload APK
