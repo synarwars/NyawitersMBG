@@ -12,8 +12,12 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
+
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
 
     steps:
       - name: Checkout repository
@@ -25,100 +29,95 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v4
-        with:
-          packages: ''
-          accept-android-sdk-licenses: 'yes'
-          log-accepted-android-sdk-licenses: 'false'
-
-      - name: Install Android SDK components
+      - name: Locate Android SDK Manager
         shell: bash
         run: |
           set -euo pipefail
 
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
+          SDKMANAGER="$(find "$ANDROID_SDK_ROOT/cmdline-tools" \
+            -type f -name sdkmanager | head -n 1)"
 
-          sdkmanager --install \
+          if [ -z "$SDKMANAGER" ]; then
+            echo "ERROR: sdkmanager tidak ditemukan."
+            exit 1
+          fi
+
+          echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
+          echo "SDK Manager ditemukan: $SDKMANAGER"
+
+      - name: Accept Android SDK licenses
+        shell: bash
+        run: |
+          set +o pipefail
+          yes | "$SDKMANAGER" \
+            --sdk_root="$ANDROID_SDK_ROOT" \
+            --licenses >/dev/null
+          LICENSE_STATUS=$?
+          set -o pipefail
+
+          if [ "$LICENSE_STATUS" -ne 0 ]; then
+            echo "ERROR: Gagal menerima lisensi Android SDK."
+            exit 1
+          fi
+
+      - name: Install Android SDK packages
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          "$SDKMANAGER" --sdk_root="$ANDROID_SDK_ROOT" \
             "platform-tools" \
             "platforms;android-36" \
             "build-tools;36.0.0" \
             "ndk;27.2.12479018" \
             "cmake;3.31.6"
 
-          echo "Android SDK siap."
-
-      - name: Extract source ZIP
+      - name: Extract project source ZIP
         shell: bash
         run: |
           set -euo pipefail
 
-          ZIP_FILE="$(find "$GITHUB_WORKSPACE" \
-            -maxdepth 3 \
-            -type f \
-            -iname 'NyawitersMBG_GitHub_Source.zip' \
-            | head -n 1)"
+          ZIP_FILE="NyawitersMBG_GitHub_Source.zip"
 
-          if [ -z "$ZIP_FILE" ]; then
-            ZIP_FILE="$(find "$GITHUB_WORKSPACE" \
-              -maxdepth 2 \
-              -type f \
-              -iname '*.zip' \
-              | head -n 1)"
+          if [ ! -f "$ZIP_FILE" ]; then
+            ZIP_FILE="$(find . -maxdepth 3 -type f -name '*.zip' | head -n 1)"
           fi
 
-          if [ -z "$ZIP_FILE" ]; then
+          if [ -z "$ZIP_FILE" ] || [ ! -f "$ZIP_FILE" ]; then
             echo "ERROR: Source ZIP tidak ditemukan."
             exit 1
           fi
-
-          echo "Source ZIP: $ZIP_FILE"
 
           mkdir -p "$RUNNER_TEMP/nyawiters-source"
           unzip -q "$ZIP_FILE" -d "$RUNNER_TEMP/nyawiters-source"
 
           PROJECT_DIR="$(find "$RUNNER_TEMP/nyawiters-source" \
-            -name settings.gradle.kts \
-            -type f \
-            -printf '%h\n' \
-            | head -n 1)"
+            -type f -name gradlew -printf '%h\n' | head -n 1)"
 
           if [ -z "$PROJECT_DIR" ]; then
-            echo "ERROR: settings.gradle.kts tidak ditemukan."
+            echo "ERROR: File gradlew tidak ditemukan dalam ZIP."
             exit 1
           fi
 
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
           echo "Project ditemukan: $PROJECT_DIR"
 
-      - name: Prepare native dependencies
+      - name: Prepare libadrenotools dependency
         shell: bash
         run: |
           set -euo pipefail
 
-          THIRD_PARTY="$PROJECT_DIR/bridge/src/main/cpp/third_party"
+          TARGET="$PROJECT_DIR/bridge/src/main/cpp/third_party/libadrenotools"
 
-          mkdir -p "$THIRD_PARTY"
+          if [ ! -f "$TARGET/CMakeLists.txt" ]; then
+            mkdir -p "$(dirname "$TARGET")"
 
-          if [ ! -f "$THIRD_PARTY/libadrenotools/lib/linkernsbypass/CMakeLists.txt" ]; then
-            rm -rf "$THIRD_PARTY/libadrenotools"
-
-            git clone --depth 1 --recurse-submodules \
+            git clone --recurse-submodules \
               https://github.com/bylaws/libadrenotools.git \
-              "$THIRD_PARTY/libadrenotools"
+              "$TARGET"
           fi
 
-          if [ ! -f "$THIRD_PARTY/libadrenotools/lib/linkernsbypass/CMakeLists.txt" ]; then
-            echo "ERROR: CMakeLists linkernsbypass tidak ditemukan."
-            find "$THIRD_PARTY/libadrenotools" \
-              -maxdepth 5 -name CMakeLists.txt
-            exit 1
-          fi
-
-          echo "libadrenotools siap."
-
-      - name: Fix Android SDK paths in bootstrap
+      - name: Fix Android SDK paths in bootstrap build
         shell: bash
         run: |
           set -euo pipefail
@@ -130,46 +129,39 @@ jobs:
             exit 1
           fi
 
-          python3 - "$FILE" <<'PY'
+          python3 - "$FILE" "$ANDROID_SDK_ROOT" <<'PY'
+          import pathlib
           import re
           import sys
-          from pathlib import Path
 
-          p = Path(sys.argv[1])
-          s = p.read_text(encoding="utf-8")
+          path = pathlib.Path(sys.argv[1])
+          sdk = sys.argv[2]
+          content = path.read_text()
 
-          build_pattern = r'(?m)^([ \t]*)val\s+buildToolsDir\s*=.*$'
-          jar_pattern = r'(?m)^([ \t]*)val\s+androidJar\s*=.*$'
-
-          build_match = re.search(build_pattern, s)
-          jar_match = re.search(jar_pattern, s)
-
-          if not build_match or not jar_match:
-              raise SystemExit(
-                  "ERROR: Deklarasi buildToolsDir/androidJar tidak ditemukan."
-              )
-
-          indent = build_match.group(1)
-
-          sdk_line = (
-              indent
-              + 'val sdkRoot = System.getenv("ANDROID_SDK_ROOT") '
-              + '?: System.getenv("ANDROID_HOME") '
-              + '?: throw GradleException("Android SDK tidak ditemukan")'
+          content = re.sub(
+              r'buildToolsDir\s*=\s*file\([^)]*\)',
+              f'buildToolsDir = file("{sdk}/build-tools/36.0.0")',
+              content
           )
 
-          build_line = indent + 'val buildToolsDir = "$sdkRoot/build-tools/36.0.0"'
-          jar_indent = jar_match.group(1)
-          jar_line = jar_indent + 'val androidJar = "$sdkRoot/platforms/android-36/android.jar"'
+          content = re.sub(
+              r'androidJar\s*=\s*file\([^)]*\)',
+              f'androidJar = file("{sdk}/platforms/android-36/android.jar")',
+              content
+          )
 
-          s = re.sub(build_pattern, sdk_line + "\n" + build_line, s, count=1)
-          s = re.sub(jar_pattern, jar_line, s, count=1)
+          if "/opt/homebrew" in content:
+              content = content.replace(
+                  "/opt/homebrew/share/android-commandlinetools",
+                  sdk
+              )
 
-          if "/opt/homebrew/" in s:
-              raise SystemExit("ERROR: Path SDK macOS masih ditemukan.")
+          path.write_text(content)
 
-          p.write_text(s, encoding="utf-8")
-          print("Bootstrap SDK paths berhasil diperbarui.")
+          if "/opt/homebrew" in content:
+              raise SystemExit(
+                  "ERROR: Masih ditemukan path SDK macOS di bootstrap."
+              )
           PY
 
       - name: Prepare AIDL compilation
@@ -184,45 +176,24 @@ jobs:
             exit 1
           fi
 
-          python3 - "$FILE" <<'PY'
-          import sys
-          from pathlib import Path
+          if ! grep -q 'dependsOn("compileDebugAidl")' "$FILE"; then
+            cat >> "$FILE" <<'EOF'
 
-          p = Path(sys.argv[1])
-          s = p.read_text(encoding="utf-8")
-
-          marker = "// CI AIDL task ordering"
-
-          if marker not in s:
-              s += """
-
-          // CI AIDL task ordering
           tasks.configureEach {
               if (name == "compileDebugKotlin") {
                   dependsOn("compileDebugAidl")
               }
           }
-          """
-
-          p.write_text(s, encoding="utf-8")
-          print("AIDL task ordering dikonfigurasi.")
-          PY
-
-          echo "Daftar file AIDL:"
-          find "$PROJECT_DIR/privileged/src/main/aidl" \
-            -type f -name '*.aidl'
-
-      - name: Make Gradle wrapper executable
-        shell: bash
-        run: |
-          set -euo pipefail
-          chmod +x "$PROJECT_DIR/gradlew"
+          EOF
+          fi
 
       - name: Build Debug APK
         shell: bash
         run: |
-          set -o pipefail
+          set -euo pipefail
+
           cd "$PROJECT_DIR"
+          chmod +x gradlew
 
           ./gradlew \
             --no-daemon \
@@ -232,7 +203,6 @@ jobs:
             :app:assembleDebug
 
       - name: Collect APK files
-        if: success()
         shell: bash
         run: |
           set -euo pipefail
@@ -240,23 +210,20 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/artifacts"
 
           find "$PROJECT_DIR/app/build/outputs/apk" \
-            -type f \
-            -name '*.apk' \
+            -type f -name '*.apk' \
             -exec cp {} "$GITHUB_WORKSPACE/artifacts/" \;
 
-          if ! compgen -G "$GITHUB_WORKSPACE/artifacts/*.apk" > /dev/null; then
-            echo "ERROR: APK tidak ditemukan."
+          if ! find "$GITHUB_WORKSPACE/artifacts" \
+            -maxdepth 1 -type f -name '*.apk' | grep -q .; then
+            echo "ERROR: APK tidak berhasil dihasilkan."
             exit 1
           fi
 
-          echo "APK berhasil dikumpulkan:"
           ls -lh "$GITHUB_WORKSPACE/artifacts"
 
       - name: Upload APK artifact
-        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: NyawitersMBG-APK
           path: artifacts/*.apk
           if-no-files-found: error
-          retention-days: 7
