@@ -1,0 +1,182 @@
+
+name: Inspect NyawitersMBG Source
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Find and extract source ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          ZIP_FILE="$(find "$GITHUB_WORKSPACE" \
+            -maxdepth 2 \
+            -type f \
+            -iname '*.zip' \
+            | head -n 1)"
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ERROR: Source ZIP tidak ditemukan."
+            exit 1
+          fi
+
+          echo "ZIP ditemukan: $ZIP_FILE"
+
+          mkdir -p "$RUNNER_TEMP/nyawiters-source"
+          unzip -q "$ZIP_FILE" -d "$RUNNER_TEMP/nyawiters-source"
+
+          echo "SOURCE_DIR=$RUNNER_TEMP/nyawiters-source" >> "$GITHUB_ENV"
+
+      - name: Inspect AIDL and Kotlin source
+        shell: bash
+        run: |
+          set -uo pipefail
+
+          REPORT="$GITHUB_WORKSPACE/diagnostic.txt"
+
+          python3 - "$SOURCE_DIR" "$REPORT" <<'PY'
+          import sys
+          from pathlib import Path
+
+          root = Path(sys.argv[1])
+          report = Path(sys.argv[2])
+
+          patterns = [
+              "IPrivilegedService",
+              "installPackageDetailed",
+              "forceStop",
+              "getGlobalSetting",
+              "PrivilegedClient",
+              "PrivilegedService",
+          ]
+
+          extensions = {
+              ".aidl", ".kt", ".java",
+              ".gradle", ".kts", ".xml"
+          }
+
+          files = [
+              p for p in root.rglob("*")
+              if p.is_file()
+              and p.suffix in extensions
+              and not any(
+                  part in {"build", ".gradle", ".git"}
+                  for part in p.parts
+              )
+          ]
+
+          output = []
+
+          output.append("=== SOURCE ZIP ===")
+          output.append(str(root))
+          output.append("")
+
+          output.append("=== DAFTAR FILE AIDL ===")
+          aidl_files = [p for p in files if p.suffix == ".aidl"]
+
+          if not aidl_files:
+              output.append("Tidak ditemukan file AIDL.")
+
+          for p in aidl_files:
+              output.append(str(p.relative_to(root)))
+
+          output.append("")
+          output.append("=== ISI FILE AIDL ===")
+
+          for p in aidl_files:
+              output.append("")
+              output.append("--- " + str(p.relative_to(root)) + " ---")
+              try:
+                  output.extend(p.read_text(
+                      encoding="utf-8", errors="replace"
+                  ).splitlines()[:250])
+              except Exception as e:
+                  output.append("Gagal membaca: " + str(e))
+
+          output.append("")
+          output.append("=== KODE YANG BERKAITAN DENGAN ERROR ===")
+
+          found = 0
+
+          for p in files:
+              try:
+                  lines = p.read_text(
+                      encoding="utf-8", errors="replace"
+                  ).splitlines()
+              except Exception:
+                  continue
+
+              hits = [
+                  i for i, line in enumerate(lines)
+                  if any(term in line for term in patterns)
+              ]
+
+              if not hits:
+                  continue
+
+              found += len(hits)
+              output.append("")
+              output.append("--- " + str(p.relative_to(root)) + " ---")
+
+              shown = set()
+
+              for i in hits:
+                  start = max(0, i - 4)
+                  end = min(len(lines), i + 5)
+
+                  for j in range(start, end):
+                      if j not in shown:
+                          output.append(
+                              f"{j + 1}: {lines[j]}"
+                          )
+                          shown.add(j)
+
+                  output.append("...")
+
+          if found == 0:
+              output.append("Tidak ditemukan kode dengan kata kunci tersebut.")
+
+          output.append("")
+          output.append("=== FILE KONFIGURASI GRADLE ===")
+
+          for p in files:
+              if p.name in {
+                  "settings.gradle",
+                  "settings.gradle.kts",
+                  "build.gradle",
+                  "build.gradle.kts"
+              }:
+                  output.append("")
+                  output.append("--- " + str(p.relative_to(root)) + " ---")
+                  try:
+                      output.extend(p.read_text(
+                          encoding="utf-8", errors="replace"
+                      ).splitlines()[:180])
+                  except Exception as e:
+                      output.append(str(e))
+
+          report.write_text("\n".join(output), encoding="utf-8")
+          print("Laporan berhasil dibuat.")
+          PY
+
+          cat "$REPORT"
+
+      - name: Upload diagnostic report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nyawiters-source-diagnostic
+          path: diagnostic.txt
+          if-no-files-found: warn
+          retention-days: 7
