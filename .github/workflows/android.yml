@@ -7,6 +7,9 @@ on:
     branches:
       - main
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -38,8 +41,6 @@ jobs:
             "ndk;27.2.12479018" \
             "cmake;3.31.6"
 
-          echo "ANDROID_HOME=$ANDROID_HOME"
-
           test -x "$ANDROID_HOME/build-tools/36.0.0/d8"
 
       - name: Extract project source ZIP
@@ -66,29 +67,85 @@ jobs:
 
           chmod +x "$GRADLEW"
 
-          echo "Project: $PROJECT_DIR"
+          echo "Project directory: $PROJECT_DIR"
 
-      - name: Install AIDL interface
+      - name: Match AIDL package with Kotlin package
         shell: bash
         run: |
           set -euo pipefail
 
-          SOURCE="$GITHUB_WORKSPACE/IPrivilegedService.aidl"
+          MODULE="$PROJECT_DIR/privileged"
+          KOTLIN_DIR="$MODULE/src/main/kotlin"
 
-          TARGET="$PROJECT_DIR/privileged/src/main/aidl/dev/kaos/kaosgfx/privileged/IPrivilegedService.aidl"
+          AIDL_SOURCE="$GITHUB_WORKSPACE/IPrivilegedService.aidl"
 
-          if [ ! -f "$SOURCE" ]; then
-            echo "ERROR: File AIDL tidak ditemukan."
+          if [ ! -f "$AIDL_SOURCE" ]; then
+            echo "ERROR: IPrivilegedService.aidl tidak ditemukan."
             exit 1
           fi
 
-          mkdir -p "$(dirname "$TARGET")"
-          cp "$SOURCE" "$TARGET"
+          if [ ! -d "$KOTLIN_DIR" ]; then
+            echo "ERROR: Folder Kotlin privileged tidak ditemukan."
+            exit 1
+          fi
 
-          echo "AIDL berhasil disalin."
+          KOTLIN_FILE="$(grep -rl \
+            --include='*.kt' \
+            'class PrivilegedClient' \
+            "$KOTLIN_DIR" | head -n 1 || true)"
 
-          echo "Memeriksa package AIDL:"
-          head -n 3 "$TARGET"
+          if [ -z "$KOTLIN_FILE" ]; then
+            echo "ERROR: PrivilegedClient.kt tidak ditemukan."
+            exit 1
+          fi
+
+          PACKAGE="$(sed -n \
+            's/^[[:space:]]*package[[:space:]]\+\([A-Za-z0-9_.]*\).*/\1/p' \
+            "$KOTLIN_FILE" | head -n 1)"
+
+          if [ -z "$PACKAGE" ]; then
+            echo "ERROR: Package Kotlin tidak ditemukan."
+            exit 1
+          fi
+
+          echo "Kotlin file: $KOTLIN_FILE"
+          echo "Kotlin package: $PACKAGE"
+
+          TARGET_DIR="$MODULE/src/main/aidl/$(echo "$PACKAGE" | tr '.' '/')"
+
+          mkdir -p "$TARGET_DIR"
+
+          python3 - "$AIDL_SOURCE" "$TARGET_DIR/IPrivilegedService.aidl" "$PACKAGE" <<'PY'
+          import re
+          import sys
+
+          source, target, package = sys.argv[1:4]
+
+          with open(source, "r", encoding="utf-8") as f:
+              content = f.read()
+
+          content, count = re.subn(
+              r'(?m)^\s*package\s+[\w.]+\s*;',
+              f'package {package};',
+              content,
+              count=1
+          )
+
+          if count == 0:
+              raise SystemExit("ERROR: Package declaration AIDL tidak ditemukan.")
+
+          with open(target, "w", encoding="utf-8") as f:
+              f.write(content)
+
+          print("AIDL package berhasil disesuaikan:", package)
+          print("AIDL target:", target)
+          PY
+
+          echo "AIDL_PACKAGE=$PACKAGE" >> "$GITHUB_ENV"
+          echo "AIDL_TARGET=$TARGET_DIR/IPrivilegedService.aidl" >> "$GITHUB_ENV"
+
+          echo "----- AIDL header -----"
+          head -n 5 "$TARGET_DIR/IPrivilegedService.aidl"
 
       - name: Enable AIDL in privileged module
         shell: bash
@@ -99,37 +156,28 @@ jobs:
 
           if [ -f "$MODULE/build.gradle.kts" ]; then
             FILE="$MODULE/build.gradle.kts"
+            ENABLE_LINE="aidl = true"
+          elif [ -f "$MODULE/build.gradle" ]; then
+            FILE="$MODULE/build.gradle"
+            ENABLE_LINE="aidl true"
+          else
+            echo "ERROR: Gradle file privileged tidak ditemukan."
+            exit 1
+          fi
 
+          if ! grep -q 'aidl[[:space:]]*=[[:space:]]*true\|aidl true' "$FILE"; then
             cat >> "$FILE" <<'EOF'
 
-          // Enable Android Interface Definition Language.
           android {
               buildFeatures {
                   aidl = true
               }
           }
           EOF
-
-          elif [ -f "$MODULE/build.gradle" ]; then
-            FILE="$MODULE/build.gradle"
-
-            cat >> "$FILE" <<'EOF'
-
-          // Enable Android Interface Definition Language.
-          android {
-              buildFeatures {
-                  aidl true
-              }
-          }
-          EOF
-
-          else
-            echo "ERROR: File Gradle modul privileged tidak ditemukan."
-            exit 1
           fi
 
-          echo "AIDL build feature diaktifkan:"
-          tail -n 12 "$FILE"
+          echo "AIDL build feature:"
+          grep -n -A 4 -B 2 'aidl' "$FILE" || true
 
       - name: Fix Android SDK path for Linux
         shell: bash
@@ -144,7 +192,6 @@ jobs:
           sdk = sys.argv[2]
 
           old = "/opt/homebrew/share/android-commandlinetools"
-          changed = []
 
           extensions = {
               ".gradle", ".kts", ".properties",
@@ -178,11 +225,7 @@ jobs:
                       with open(path, "w", encoding="utf-8") as f:
                           f.write(content)
 
-                      changed.append(path)
-
-          print("Android SDK path diperiksa.")
-          for path in changed:
-              print("Path diperbaiki:", path)
+                      print("Fixed SDK path:", path)
           PY
 
       - name: Prepare libadrenotools dependency
@@ -210,29 +253,36 @@ jobs:
             --recursive \
             --depth 1
 
-          if [ ! -f "$LIB_DIR/lib/linkernsbypass/CMakeLists.txt" ]; then
-            echo "ERROR: linkernsbypass tidak ditemukan."
-            exit 1
-          fi
+          test -f "$LIB_DIR/lib/linkernsbypass/CMakeLists.txt"
 
-          echo "Dependency native siap."
+          echo "libadrenotools siap."
 
       - name: Verify build configuration
         shell: bash
         run: |
           set -euo pipefail
 
-          echo "Memeriksa file penting..."
+          echo "----- Project -----"
+          echo "$PROJECT_DIR"
 
-          test -f "$PROJECT_DIR/privileged/src/main/aidl/dev/kaos/kaosgfx/privileged/IPrivilegedService.aidl"
+          echo "----- AIDL package -----"
+          echo "$AIDL_PACKAGE"
 
-          test -f "$PROJECT_DIR/third_party/libadrenotools/CMakeLists.txt"
+          echo "----- AIDL file -----"
+          test -f "$AIDL_TARGET"
+          cat "$AIDL_TARGET"
 
+          echo "----- Gradle files -----"
+          test -f "$PROJECT_DIR/gradlew"
+          test -f "$PROJECT_DIR/privileged/build.gradle.kts" \
+            || test -f "$PROJECT_DIR/privileged/build.gradle"
+
+          echo "----- SDK -----"
           test -x "$ANDROID_HOME/build-tools/36.0.0/d8"
 
-          echo "Pemeriksaan selesai."
+          echo "Semua pemeriksaan awal berhasil."
 
-      - name: Build APK
+      - name: Generate AIDL interface
         shell: bash
         run: |
           set -euo pipefail
@@ -241,13 +291,62 @@ jobs:
 
           ./gradlew --no-daemon \
             --stacktrace \
-            :privileged:compileDebugAidl \
+            :privileged:compileDebugAidl
+
+          echo "----- Generated AIDL files -----"
+
+          find privileged/build/generated \
+            -type f \
+            \( -name 'IPrivilegedService.java' -o -name '*.java' \) \
+            -print
+
+          GENERATED="$(find privileged/build/generated \
+            -type f \
+            -name 'IPrivilegedService.java' \
+            -print -quit)"
+
+          if [ -z "$GENERATED" ]; then
+            echo "ERROR: IPrivilegedService.java tidak dihasilkan."
+            exit 1
+          fi
+
+          echo "Generated interface: $GENERATED"
+
+      - name: Build Debug APK
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          cd "$PROJECT_DIR"
+
+          ./gradlew --no-daemon \
+            --stacktrace \
             :app:assembleDebug
+
+      - name: Verify APK
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          APK_DIR="$PROJECT_DIR/app/build/outputs/apk/debug"
+
+          echo "----- APK files -----"
+          find "$APK_DIR" -maxdepth 1 -type f -name '*.apk' -print
+
+          APK="$(find "$APK_DIR" -maxdepth 1 -type f \
+            -name '*.apk' -print -quit)"
+
+          if [ -z "$APK" ]; then
+            echo "ERROR: APK tidak berhasil dibuat."
+            exit 1
+          fi
+
+          ls -lh "$APK"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: NyawitersMBG-APK
-          path: |
-            ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+          retention-days: 7
