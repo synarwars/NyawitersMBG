@@ -23,10 +23,16 @@ jobs:
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: ''
 
       - name: Install Android SDK packages
+        shell: bash
         run: |
-          sdkmanager "platform-tools" \
+          set -euo pipefail
+
+          sdkmanager --install \
+            "platform-tools" \
             "platforms;android-36" \
             "build-tools;36.0.0" \
             "ndk;27.2.12479018" \
@@ -38,6 +44,7 @@ jobs:
           set -euo pipefail
 
           mkdir -p "$RUNNER_TEMP/nyawiters-source"
+
           unzip -q NyawitersMBG_GitHub_Source.zip \
             -d "$RUNNER_TEMP/nyawiters-source"
 
@@ -50,7 +57,9 @@ jobs:
           fi
 
           PROJECT_DIR="$(dirname "$GRADLEW")"
+
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
           chmod +x "$GRADLEW"
 
       - name: Install AIDL interface
@@ -59,6 +68,7 @@ jobs:
           set -euo pipefail
 
           SOURCE="$GITHUB_WORKSPACE/IPrivilegedService.aidl"
+
           TARGET="$PROJECT_DIR/privileged/src/main/aidl/dev/kaos/kaosgfx/privileged/IPrivilegedService.aidl"
 
           if [ ! -f "$SOURCE" ]; then
@@ -67,6 +77,7 @@ jobs:
           fi
 
           mkdir -p "$(dirname "$TARGET")"
+
           cp "$SOURCE" "$TARGET"
 
           echo "AIDL berhasil disalin."
@@ -88,6 +99,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+
           cd "$PROJECT_DIR"
 
           ./gradlew --no-daemon \
