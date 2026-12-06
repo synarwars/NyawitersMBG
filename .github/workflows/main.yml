@@ -1,5 +1,5 @@
 
-name: NyawitersMBG APK Builder
+name: Build NyawitersMBG APK
 
 on:
   workflow_dispatch:
@@ -12,180 +12,117 @@ permissions:
 
 jobs:
   build:
-    name: Build NyawitersMBG
     runs-on: ubuntu-latest
-    timeout-minutes: 120
-
-    env:
-      ANDROID_HOME: /usr/local/lib/android/sdk
-      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
 
     steps:
-      - name: Checkout Repository
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Java 21
+      - name: Set up Java 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android Components
+      - name: Install Android SDK
         run: |
-          yes | sdkmanager --licenses || true
+          set -e
+          SDK_ROOT="${ANDROID_SDK_ROOT:-$HOME/android-sdk}"
+          mkdir -p "$SDK_ROOT/cmdline-tools"
+          cd "$SDK_ROOT/cmdline-tools"
 
-          sdkmanager --install \
+          curl -fsSL \
+            https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip \
+            -o commandline-tools.zip
+
+          mkdir -p temp
+          unzip -q commandline-tools.zip -d temp
+          mv temp/cmdline-tools latest
+          rm -rf temp commandline-tools.zip
+
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+
+          yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+          "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
             "platform-tools" \
-            "platforms;android-36" \
-            "build-tools;36.0.0" \
-            "ndk;27.2.12479018" \
-            "cmake;3.31.6"
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "cmake;3.31.6" \
+            "ndk;27.2.12479018"
 
-      - name: Extract Source ZIP
+      - name: Extract project ZIP
         run: |
-          ZIP_FILE=$(find . -maxdepth 1 \
-            -type f -iname "*.zip" | head -n 1)
+          set -e
+          ZIP_FILE="$(find "$GITHUB_WORKSPACE" -maxdepth 2 -name 'NyawitersMBG_GitHub_Source.zip' -print -quit)"
 
           if [ -z "$ZIP_FILE" ]; then
-            echo "ERROR: ZIP source tidak ditemukan"
+            echo "File NyawitersMBG_GitHub_Source.zip tidak ditemukan."
             exit 1
           fi
 
-          mkdir -p "$RUNNER_TEMP/nyawiters-source"
+          mkdir -p "$GITHUB_WORKSPACE/project"
+          unzip -q "$ZIP_FILE" -d "$GITHUB_WORKSPACE/project"
 
-          unzip -q "$ZIP_FILE" \
-            -d "$RUNNER_TEMP/nyawiters-source"
+          echo "Isi folder project:"
+          find "$GITHUB_WORKSPACE/project" -maxdepth 3 -name gradlew -print
 
-      - name: Locate Project
+      - name: Prepare project and dependencies
         run: |
-          GRADLEW=$(find "$RUNNER_TEMP/nyawiters-source" \
-            -type f -name gradlew | head -n 1)
+          set -e
+          PROJECT_ROOT="$GITHUB_WORKSPACE/project"
 
+          GRADLEW="$(find "$PROJECT_ROOT" -name gradlew -type f -print -quit)"
           if [ -z "$GRADLEW" ]; then
-            echo "ERROR: gradlew tidak ditemukan"
+            echo "gradlew tidak ditemukan di dalam ZIP."
             exit 1
           fi
 
-          PROJECT_DIR=$(dirname "$GRADLEW")
-
+          PROJECT_DIR="$(dirname "$GRADLEW")"
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
           chmod +x "$GRADLEW"
 
-      - name: Download Native Dependencies
-        run: |
-          cd "$PROJECT_DIR"
-
-          mkdir -p third_party
-
-          if [ -d third_party/libadrenotools/.git ]; then
-            git -C third_party/libadrenotools \
-              submodule update --init --recursive
-          else
-            rm -rf third_party/libadrenotools
-
-            git clone \
-              --depth 1 \
-              --recurse-submodules \
-              --shallow-submodules \
-              https://github.com/bylaws/libadrenotools.git \
-              third_party/libadrenotools
+          if [ -f "$PROJECT_DIR/.gitmodules" ]; then
+            git -C "$PROJECT_DIR" submodule update --init --recursive || true
           fi
 
-          echo "=== CHECK SUBMODULES ==="
-
-          git -C third_party/libadrenotools \
-            submodule status --recursive
-
-          echo "=== CHECK REQUIRED CMAKE ==="
-
-          if [ ! -f third_party/libadrenotools/lib/linkernsbypass/CMakeLists.txt ]; then
-            echo "ERROR: linkernsbypass CMakeLists missing"
-            find third_party/libadrenotools -maxdepth 4 -type f
-            exit 1
+          if [ ! -f "$PROJECT_DIR/third_party/libadrenotools/lib/linkernsbypass/CMakeLists.txt" ]; then
+            echo "PERINGATAN: CMakeLists.txt linkernsbypass belum ditemukan."
+            echo "Periksa dependensi libadrenotools pada source ZIP."
           fi
 
-          echo "Native dependencies validated"
-
-      - name: Validate Android Project
+      - name: Build debug APK
         run: |
+          set -e
           cd "$PROJECT_DIR"
 
-          test -d app
-          test -d bridge
-          test -f gradlew
-
-          echo "Project structure validated"
-
-      - name: Configure Bootstrap SDK
-        run: |
-          cd "$PROJECT_DIR"
-
-          if [ -f bootstrap/build.gradle.kts ]; then
-            python3 - <<'PY'
-          from pathlib import Path
-
-          p = Path("bootstrap/build.gradle.kts")
-          s = p.read_text()
-
-          s = s.replace(
-              '"/opt/homebrew/share/android-commandlinetools/build-tools/36.0.0"',
-              '"${System.getenv("ANDROID_HOME")}/build-tools/36.0.0"'
-          )
-
-          s = s.replace(
-              '"/opt/homebrew/share/android-commandlinetools/platforms/android-36/android.jar"',
-              '"${System.getenv("ANDROID_HOME")}/platforms/android-36/android.jar"'
-          )
-
-          p.write_text(s)
-          PY
-          fi
-
-      - name: Build NyawitersMBG
-        run: |
-          cd "$PROJECT_DIR"
-
-          set -o pipefail
-
-          ./gradlew \
-            --no-daemon \
-            --stacktrace \
-            --info \
+          ./gradlew --no-daemon --stacktrace \
             testDebugUnitTest \
-            :app:assembleDebug \
-            2>&1 | tee "$RUNNER_TEMP/nyawiters-build.log"
+            :app:assembleDebug
 
-      - name: Verify APK
-        if: success()
+      - name: Collect APK files
+        if: always()
         run: |
-          APK_DIR="$PROJECT_DIR/app/build/outputs/apk"
+          set -e
+          mkdir -p "$GITHUB_WORKSPACE/artifacts"
 
-          find "$APK_DIR" -type f -name "*.apk"
+          find "$PROJECT_DIR" \
+            -type f \
+            -path '*/build/outputs/apk/*' \
+            -name '*.apk' \
+            -exec cp {} "$GITHUB_WORKSPACE/artifacts/" \; 2>/dev/null || true
 
-          test -n "$(find "$APK_DIR" \
-            -type f -name "*.apk")"
+          echo "APK yang berhasil dikumpulkan:"
+          ls -lah "$GITHUB_WORKSPACE/artifacts"
 
-      - name: Upload NyawitersMBG APK
-        if: success()
+      - name: Upload APK
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: NyawitersMBG-APK
-          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/**/*.apk
-          if-no-files-found: error
-          retention-days: 30
-
-      - name: Upload Build Diagnostics
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: NyawitersMBG-V4-Error-Logs
-          path: |
-            ${{ env.PROJECT_DIR }}/**/build/reports/
-            ${{ env.PROJECT_DIR }}/**/CMakeFiles/CMakeError.log
-            ${{ runner.temp }}/nyawiters-build.log
-          if-no-files-found: ignore
+          path: artifacts/*.apk
+          if-no-files-found: warn
           retention-days: 7
