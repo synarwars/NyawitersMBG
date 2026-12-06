@@ -87,13 +87,48 @@ jobs:
         run: |
           set -euo pipefail
 
+          LIB_DIR="$PROJECT_DIR/third_party/libadrenotools"
+
           mkdir -p "$PROJECT_DIR/third_party"
 
-          if [ ! -d "$PROJECT_DIR/third_party/libadrenotools/.git" ]; then
-            git clone --depth 1 \
+          if [ ! -d "$LIB_DIR/.git" ]; then
+            git clone \
+              --depth 1 \
+              --recurse-submodules \
+              --shallow-submodules \
               https://github.com/bylaws/libadrenotools.git \
-              "$PROJECT_DIR/third_party/libadrenotools"
+              "$LIB_DIR"
           fi
+
+          git -C "$LIB_DIR" submodule sync --recursive
+
+          git -C "$LIB_DIR" submodule update \
+            --init \
+            --recursive \
+            --depth 1
+
+          if [ ! -f "$LIB_DIR/lib/linkernsbypass/CMakeLists.txt" ]; then
+            echo "ERROR: Submodule linkernsbypass belum lengkap."
+            echo "Isi folder libadrenotools:"
+            ls -la "$LIB_DIR"
+            ls -la "$LIB_DIR/lib" || true
+            exit 1
+          fi
+
+          echo "libadrenotools dan submodule berhasil disiapkan."
+
+      - name: Verify native dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "Memeriksa CMakeLists..."
+
+          test -f "$PROJECT_DIR/bridge/src/main/cpp/CMakeLists.txt"
+          test -f "$PROJECT_DIR/third_party/libadrenotools/CMakeLists.txt"
+          test -f "$PROJECT_DIR/third_party/libadrenotools/lib/linkernsbypass/CMakeLists.txt"
+
+          echo "Semua file CMake ditemukan."
 
       - name: Build APK
         shell: bash
