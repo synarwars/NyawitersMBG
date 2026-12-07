@@ -73,7 +73,9 @@ jobs:
         run: ./gradlew --no-daemon --stacktrace :privileged:compileDebugAidl
 
       - name: Run unit tests and build Debug APK
-        run: ./gradlew :spike:vkprobe:assembleDebug testDebugUnitTest :app:compileDebugAndroidTestKotlin :app:assembleDebug
+        run: |
+          ./gradlew :spike:vkprobe:assembleDebug
+          ./gradlew testDebugUnitTest :app:compileDebugAndroidTestKotlin :app:assembleDebug
 
       - name: Verify Debug APK
         shell: bash
