@@ -1,436 +1,110 @@
-
-name: Build NyawitersMBG APK
+name: Android CI
 
 on:
-  workflow_dispatch:
   push:
-    branches:
-      - main
-
-permissions:
-  contents: read
+    branches: [ "main", "master" ]
+  pull_request:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
-      - name: Setup Java
-        uses: actions/setup-java@v5
+      - name: Set up JDK
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
 
-      - name: Setup Android SDK
+      - name: Set up Android SDK
         uses: android-actions/setup-android@v3
-        with:
-          packages: ''
 
-      - name: Install Android SDK packages
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          sdkmanager --install \
-            "platform-tools" \
-            "platforms;android-36" \
-            "build-tools;36.0.0" \
-            "ndk;27.2.12479018" \
-            "cmake;3.31.6"
-
-          test -x "$ANDROID_HOME/build-tools/36.0.0/d8"
-
-      - name: Extract project source ZIP
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          mkdir -p "$RUNNER_TEMP/nyawiters-source"
-
-          unzip -q NyawitersMBG_GitHub_Source.zip \
-            -d "$RUNNER_TEMP/nyawiters-source"
-
-          GRADLEW="$(find "$RUNNER_TEMP/nyawiters-source" \
-            -type f -name gradlew -print -quit)"
-
-          if [ -z "$GRADLEW" ]; then
-            echo "ERROR: gradlew tidak ditemukan."
-            exit 1
-          fi
-
-          PROJECT_DIR="$(dirname "$GRADLEW")"
-
-          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-
-          chmod +x "$GRADLEW"
-
-          echo "Project directory: $PROJECT_DIR"
-
-      # FIX: signing credentials tidak dimuat saat startup aplikasi.
-      - name: Fix APK signer startup crash
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          FILE="$PROJECT_DIR/patcher/src/main/kotlin/dev/kaos/kaosgfx/patcher/ApkPatcherEngine.kt"
-
-          if [ ! -f "$FILE" ]; then
-            echo "::error::ApkPatcherEngine.kt tidak ditemukan."
-            exit 1
-          fi
-
-          python3 - "$FILE" <<'PY'
-          import pathlib
-          import sys
-
-          path = pathlib.Path(sys.argv[1])
-          source = path.read_text(encoding="utf-8")
-
-          old = """class ApkPatcherEngine(
-              private val credentials: ApkSignerUtil.SignerCredentials = ApkSignerUtil.loadDefaultCredentials()
-          ) {"""
-
-          new = """class ApkPatcherEngine(
-              private val providedCredentials: ApkSignerUtil.SignerCredentials? = null
-          ) {
-              private val signingCredentials: ApkSignerUtil.SignerCredentials by lazy(
-                  LazyThreadSafetyMode.SYNCHRONIZED
-              ) {
-                  providedCredentials ?: ApkSignerUtil.loadDefaultCredentials()
-              }"""
-
-          if old in source:
-              source = source.replace(old, new, 1)
-              print("Constructor berhasil diperbaiki.")
-          elif "private val signingCredentials:" in source:
-              print("Lazy signing sudah diterapkan.")
-          else:
-              raise SystemExit(
-                  "ERROR: Constructor asli tidak ditemukan. Build dihentikan."
-              )
-
-          count = source.count("credentials = credentials")
-
-          if count == 3:
-              source = source.replace(
-                  "credentials = credentials",
-                  "credentials = signingCredentials"
-              )
-              print("Tiga pemanggilan signing berhasil diperbaiki.")
-          elif count == 0 and "credentials = signingCredentials" in source:
-              print("Pemanggilan signing sudah diperbaiki.")
-          else:
-              raise SystemExit(
-                  f"ERROR: Jumlah pemanggilan signing tidak sesuai: {count}"
-              )
-
-          path.write_text(source, encoding="utf-8")
-
-          print("Startup crash fix berhasil diterapkan.")
-          PY
-
-          echo "----- Verifikasi perbaikan -----"
-          grep -n "signingCredentials" "$FILE"
-          grep -n "credentials = signingCredentials" "$FILE"
-
-      - name: Match AIDL package with Kotlin package
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          MODULE="$PROJECT_DIR/privileged"
-          KOTLIN_DIR="$MODULE/src/main/kotlin"
-
-          AIDL_SOURCE="$GITHUB_WORKSPACE/privileged/src/main/aidl/dev/nyawit/mbg/privileged/IPrivilegedService.aidl"
-
-          if [ ! -f "$AIDL_SOURCE" ]; then
-            echo "ERROR: AIDL tidak ditemukan di:"
-            echo "$AIDL_SOURCE"
-            echo "Isi folder privileged:"
-            find "$GITHUB_WORKSPACE/privileged" -type f || true
-            exit 1
-          fi
-
-          if [ ! -d "$KOTLIN_DIR" ]; then
-            echo "ERROR: Folder Kotlin privileged tidak ditemukan."
-            exit 1
-          fi
-
-          KOTLIN_FILE="$(grep -rl \
-            --include='*.kt' \
-            'class PrivilegedClient' \
-            "$KOTLIN_DIR" | head -n 1 || true)"
-
-          if [ -z "$KOTLIN_FILE" ]; then
-            echo "ERROR: PrivilegedClient.kt tidak ditemukan."
-            exit 1
-          fi
-
-          PACKAGE="$(sed -n \
-            's/^[[:space:]]*package[[:space:]]\+\([A-Za-z0-9_.]*\).*/\1/p' \
-            "$KOTLIN_FILE" | head -n 1)"
-
-          if [ -z "$PACKAGE" ]; then
-            echo "ERROR: Package Kotlin tidak ditemukan."
-            exit 1
-          fi
-
-          echo "Kotlin file: $KOTLIN_FILE"
-          echo "Kotlin package: $PACKAGE"
-
-          TARGET_DIR="$MODULE/src/main/aidl/$(echo "$PACKAGE" | tr '.' '/')"
-
-          mkdir -p "$TARGET_DIR"
-
-          python3 - "$AIDL_SOURCE" "$TARGET_DIR/IPrivilegedService.aidl" "$PACKAGE" <<'PY'
-          import re
-          import sys
-
-          source, target, package = sys.argv[1:4]
-
-          with open(source, "r", encoding="utf-8") as f:
-              content = f.read()
-
-          content, count = re.subn(
-              r'(?m)^\s*package\s+[\w.]+\s*;',
-              f'package {package};',
-              content,
-              count=1
-          )
-
-          if count == 0:
-              raise SystemExit(
-                  "ERROR: Package declaration AIDL tidak ditemukan."
-              )
-
-          with open(target, "w", encoding="utf-8") as f:
-              f.write(content)
-
-          print("AIDL package berhasil disesuaikan:", package)
-          print("AIDL target:", target)
-          PY
-
-          echo "AIDL_PACKAGE=$PACKAGE" >> "$GITHUB_ENV"
-          echo "AIDL_TARGET=$TARGET_DIR/IPrivilegedService.aidl" >> "$GITHUB_ENV"
-
-          echo "----- AIDL header -----"
-          head -n 5 "$TARGET_DIR/IPrivilegedService.aidl"
-
-      - name: Enable AIDL in privileged module
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          MODULE="$PROJECT_DIR/privileged"
-
-          if [ -f "$MODULE/build.gradle.kts" ]; then
-            FILE="$MODULE/build.gradle.kts"
-          elif [ -f "$MODULE/build.gradle" ]; then
-            FILE="$MODULE/build.gradle"
-          else
-            echo "ERROR: Gradle file privileged tidak ditemukan."
-            exit 1
-          fi
-
-          if ! grep -q 'aidl[[:space:]]*=[[:space:]]*true\|aidl true' "$FILE"; then
-            if [[ "$FILE" == *.kts ]]; then
-              cat >> "$FILE" <<'EOF'
-
-          android {
-              buildFeatures {
-                  aidl = true
-              }
-          }
-          EOF
-            else
-              cat >> "$FILE" <<'EOF'
-
-          android {
-              buildFeatures {
-                  aidl true
-              }
-          }
-          EOF
-            fi
-          fi
-
-          echo "AIDL build feature:"
-          grep -n -A 4 -B 2 'aidl' "$FILE" || true
-
-      - name: Fix Android SDK path for Linux
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          python3 - "$PROJECT_DIR" "$ANDROID_HOME" <<'PY'
-          import os
-          import sys
-
-          root = sys.argv[1]
-          sdk = sys.argv[2]
-
-          old = "/opt/homebrew/share/android-commandlinetools"
-
-          extensions = {
-              ".gradle", ".kts", ".properties",
-              ".xml", ".sh", ".py", ".txt"
-          }
-
-          for current, dirs, files in os.walk(root):
-              dirs[:] = [
-                  d for d in dirs
-                  if d not in {
-                      ".git", ".gradle", "build",
-                      ".idea", ".cxx"
-                  }
-              ]
-
-              for name in files:
-                  path = os.path.join(current, name)
-
-                  if os.path.splitext(name)[1] not in extensions:
-                      continue
-
-                  try:
-                      with open(path, "r", encoding="utf-8") as f:
-                          content = f.read()
-                  except (UnicodeDecodeError, OSError):
-                      continue
-
-                  if old in content:
-                      content = content.replace(old, sdk)
-
-                      with open(path, "w", encoding="utf-8") as f:
-                          f.write(content)
-
-                      print("Fixed SDK path:", path)
-          PY
+      - name: Install NDK
+        run: sdkmanager --install "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.31.6"
 
       - name: Prepare libadrenotools dependency
         shell: bash
         run: |
           set -euo pipefail
 
-          LIB_DIR="$PROJECT_DIR/third_party/libadrenotools"
-
-          mkdir -p "$PROJECT_DIR/third_party"
+          LIB_DIR="$GITHUB_WORKSPACE/third_party/libadrenotools"
+          mkdir -p "$GITHUB_WORKSPACE/third_party"
 
           if [ ! -d "$LIB_DIR/.git" ]; then
-            git clone \
-              --depth 1 \
-              --recurse-submodules \
-              --shallow-submodules \
+            git clone --no-checkout \
               https://github.com/bylaws/libadrenotools.git \
               "$LIB_DIR"
           fi
 
-          git -C "$LIB_DIR" submodule sync --recursive
+          git -C "$LIB_DIR" fetch --depth 1 origin \
+            8fae8ce254dfc1344527e05301e43f37dea2df80
+          git -C "$LIB_DIR" checkout --detach \
+            8fae8ce254dfc1344527e05301e43f37dea2df80
 
+          git -C "$LIB_DIR" submodule sync --recursive
           git -C "$LIB_DIR" submodule update \
             --init \
             --recursive \
             --depth 1
 
           test -f "$LIB_DIR/lib/linkernsbypass/CMakeLists.txt"
-
           echo "libadrenotools siap."
 
       - name: Verify build configuration
         shell: bash
         run: |
           set -euo pipefail
+          test -f gradlew
+          test -f privileged/src/main/aidl/dev/nyawit/mbg/privileged/IPrivilegedService.aidl
+          test -f privileged/build.gradle.kts
+          test -f app/build.gradle.kts
+          echo "Konfigurasi build dan AIDL tersedia."
 
-          echo "----- Project -----"
-          echo "$PROJECT_DIR"
+      - name: Compile privileged AIDL
+        run: ./gradlew --no-daemon --stacktrace :privileged:compileDebugAidl
 
-          echo "----- AIDL package -----"
-          echo "$AIDL_PACKAGE"
+      - name: Run unit tests and build Debug APK
+        run: ./gradlew testDebugUnitTest :app:compileDebugAndroidTestKotlin :app:assembleDebug
 
-          echo "----- AIDL file -----"
-          test -f "$AIDL_TARGET"
-          cat "$AIDL_TARGET"
-
-          echo "----- Gradle files -----"
-          test -f "$PROJECT_DIR/gradlew"
-
-          test -f "$PROJECT_DIR/privileged/build.gradle.kts" \
-            || test -f "$PROJECT_DIR/privileged/build.gradle"
-
-          echo "----- SDK -----"
-          test -x "$ANDROID_HOME/build-tools/36.0.0/d8"
-
-          echo "Semua pemeriksaan awal berhasil."
-
-      - name: Generate AIDL interface
+      - name: Verify Debug APK
         shell: bash
         run: |
           set -euo pipefail
+          test -s app/build/outputs/apk/debug/app-debug.apk
+          echo "APK Debug berhasil dibuat."
 
-          cd "$PROJECT_DIR"
-
-          ./gradlew --no-daemon \
-            --stacktrace \
-            :privileged:compileDebugAidl
-
-          echo "----- Generated AIDL files -----"
-
-          find privileged/build/generated \
-            -type f \
-            \( -name 'IPrivilegedService.java' -o -name '*.java' \) \
-            -print
-
-          GENERATED="$(find privileged/build/generated \
-            -type f \
-            -name 'IPrivilegedService.java' \
-            -print -quit)"
-
-          if [ -z "$GENERATED" ]; then
-            echo "ERROR: IPrivilegedService.java tidak dihasilkan."
-            exit 1
-          fi
-
-          echo "Generated interface: $GENERATED"
-
-      - name: Build Debug APK
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          cd "$PROJECT_DIR"
-
-          ./gradlew --no-daemon \
-            --stacktrace \
-            :app:assembleDebug
-
-      - name: Verify APK
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          APK_DIR="$PROJECT_DIR/app/build/outputs/apk/debug"
-
-          echo "----- APK files -----"
-
-          find "$APK_DIR" -maxdepth 1 \
-            -type f -name '*.apk' -print
-
-          APK="$(find "$APK_DIR" -maxdepth 1 \
-            -type f -name '*.apk' -print -quit)"
-
-          if [ -z "$APK" ]; then
-            echo "ERROR: APK tidak berhasil dibuat."
-            exit 1
-          fi
-
-          ls -lh "$APK"
-
-      - name: Upload APK
+      - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: NyawitersMBG-APK
-          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
-          retention-days: 7
+          name: NyawitersMBG-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Prepare release keystore
+        if: github.event_name != 'pull_request'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/nyawitersmbg-release.jks"
+          echo "KEYSTORE_FILE=$RUNNER_TEMP/nyawitersmbg-release.jks" >> "$GITHUB_ENV"
+
+      - name: Build signed Release APK
+        if: github.event_name != 'pull_request'
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew :app:assembleRelease
+
+      - name: Upload signed Release APK
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: NyawitersMBG-release-apk
+          path: app/build/outputs/apk/release/app-release.apk

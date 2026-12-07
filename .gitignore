@@ -1,0 +1,21 @@
+*.iml
+.gradle
+/local.properties
+/.idea
+.DS_Store
+build/
+*/build/
+captures/
+.externalNativeBuild
+.cxx
+
+# Android signing keys and secrets
+*.jks
+*.keystore
+keystore.properties
+
+# PKCS12 signing keystores
+*.p12
+
+# Local source backup (contains legacy signing material)
+/NyawitersMBG_GitHub_Source.zip
