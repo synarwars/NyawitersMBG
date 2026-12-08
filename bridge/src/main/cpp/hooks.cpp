@@ -89,7 +89,7 @@ static void* kaos_dlopen(const char *filename, int flags) {
         static bool s_in_refresh = false;
         if (!s_in_refresh) {
             s_in_refresh = true;
-            // TEMPORARILY DISABLED FOR PLT ISOLATION TEST: refresh_hooks();
+            refresh_hooks();
             s_in_refresh = false;
         }
     }
@@ -152,7 +152,7 @@ static void* kaos_android_dlopen_ext(const char *filename, int flag, const void 
         static bool s_in_refresh_ext = false;
         if (!s_in_refresh_ext) {
             s_in_refresh_ext = true;
-            // TEMPORARILY DISABLED FOR PLT ISOLATION TEST: refresh_hooks();
+            refresh_hooks();
             s_in_refresh_ext = false;
         }
     }
@@ -434,7 +434,7 @@ bool init_hooks(void *vkHandle, const char *pkgDataDir, const char *pkgCodeDir) 
     LOGI("ByteHook PLT hooks installed successfully");
 
     // Perform immediate direct PLT/GOT hook on all currently loaded app libraries
-    // TEMPORARILY DISABLED FOR PLT ISOLATION TEST: refresh_hooks();
+    refresh_hooks();
 
     return true;
 }
