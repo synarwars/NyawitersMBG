@@ -18,7 +18,8 @@ data class DriverMetadata(
     val gpuSupport: GpuSupport = GpuSupport(),
     val driverType: DriverType = DriverType.TURNIP,
     var isInstalled: Boolean = false,
-    var localPath: String? = null
+    var localPath: String? = null,
+    val artifactInventory: ArtifactInventory = ArtifactInventory()
 )
 
 @Serializable
