@@ -157,7 +157,7 @@ class MainActivity : Activity() {
 
         Thread {
             try {
-                val config = readActiveConfig()
+                val config = readActiveConfig() ?: extractBundledDriver()
                 val customResult = if (config == null) {
                     "SKIPPED: No staged custom-driver configuration was found."
                 } else {
@@ -254,6 +254,65 @@ class MainActivity : Activity() {
             }
         }
         return null
+    }
+
+    private fun extractBundledDriver(): DriverConfig? {
+        val targetDir = File(filesDir, "vkprobe-driver")
+        if (!targetDir.exists() && !targetDir.mkdirs()) {
+            Log.e(TAG, "Unable to create private probe driver directory")
+            return null
+        }
+
+        val existingLibrary = targetDir.listFiles()
+            ?.firstOrNull { it.isFile && it.name.endsWith(".so") && it.name.contains("vulkan", ignoreCase = true) }
+        if (existingLibrary == null) {
+            try {
+                assets.open("turnip_driver.zip").use { asset ->
+                    ZipInputStream(asset).use { zip ->
+                        var entry = zip.nextEntry
+                        while (entry != null) {
+                            if (!entry.isDirectory) {
+                                // Flatten archive paths into this private test directory; never
+                                // allow archive-controlled paths to escape the directory.
+                                val simpleName = entry.name.substringAfterLast('/')
+                                if (simpleName.isNotBlank() && simpleName != "." && simpleName != "..") {
+                                    val output = File(targetDir, simpleName)
+                                    FileOutputStream(output).use { stream -> zip.copyTo(stream) }
+                                }
+                            }
+                            zip.closeEntry()
+                            entry = zip.nextEntry
+                        }
+                    }
+                }
+            } catch (error: Throwable) {
+                Log.e(TAG, "Unable to extract bundled Vulkan test driver", error)
+                return null
+            }
+        }
+
+        val metaFile = File(targetDir, "meta.json")
+        val metaLibrary = try {
+            if (metaFile.isFile) JSONObject(metaFile.readText()).optString("libraryName") else ""
+        } catch (_: Throwable) {
+            ""
+        }
+        val library = if (metaLibrary.isNotBlank() && File(targetDir, metaLibrary).isFile) {
+            File(targetDir, metaLibrary)
+        } else {
+            targetDir.listFiles()
+                ?.firstOrNull { it.isFile && it.name.endsWith(".so") && it.name.contains("vulkan", ignoreCase = true) }
+        } ?: run {
+            Log.e(TAG, "Bundled archive contains no Vulkan driver library")
+            return null
+        }
+
+        return DriverConfig(
+            driverDir = targetDir.absolutePath,
+            driverName = library.name,
+            driverId = "bundled-turnip-probe",
+            driverTitle = "Bundled Turnip Validation Driver"
+        )
     }
 
     data class DriverConfig(
