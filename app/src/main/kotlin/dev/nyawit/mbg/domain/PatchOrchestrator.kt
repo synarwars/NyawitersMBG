@@ -275,7 +275,7 @@ class PatchOrchestrator(
                 game.packageName,
                 patchedApk,
                 splitsToInstall,
-                allowReinstallOnSignatureMismatch = true
+                allowReinstallOnSignatureMismatch = false
             )
             if (installResult.isFailure) {
                 return@withContext Result.failure(
