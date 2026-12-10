@@ -1,10 +1,10 @@
+#include <sys/types.h>
 #include <zygisk.hpp>
 #include <android/log.h>
 #include <elf.h>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/socket.h>
-#include <sys/types.h>
 #include <link.h>
 #include <unistd.h>
 #include <cerrno>
