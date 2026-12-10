@@ -154,7 +154,7 @@ fun ShizukuBanner(
             WarningOrange.copy(alpha = 0.15f),
             Icons.Default.Warning,
             "Root or Shizuku Permission Required",
-            "Grant Root access (for Zero-Patch mode) or Shizuku permission (for Non-Root APK patching).",
+            "Grant Shizuku permission for shell operations. Root or shell su access is needed only for native per-app injection.",
             "Grant Shizuku"
         )
         ShizukuState.UNAVAILABLE -> Tuple5(
