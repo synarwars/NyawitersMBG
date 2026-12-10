@@ -311,7 +311,7 @@ fun GameDetailSheet(
                                 Icon(Icons.Default.CheckCircle, contentDescription = null, tint = PrimaryNeon, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "APK Patch Detected — Driver Runtime Unverified",
+                                    text = "APK Patched — Custom Driver Not Active",
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 14.sp,
                                     color = PrimaryNeon
@@ -326,10 +326,22 @@ fun GameDetailSheet(
 
                             Spacer(modifier = Modifier.height(10.dp))
                             Text(
+                                text = "Patch target: ${activeDriver?.name ?: activeConfig?.getOrNull(3)?.takeIf { it.isNotBlank() } ?: "Unknown driver"}",
+                                fontSize = 12.sp,
+                                color = TextPrimary
+                            )
+                            SimpleBadge(text = "Custom Vulkan: Disabled by Safety Lock", color = WarningOrange)
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Runtime result: patched package detected, but custom driver is not loaded. Process state below only reports whether the target app is running.",
+                                fontSize = 12.sp,
+                                color = TextSecondary
+                            )
+                            Text(
                                 text = if (game.isRootActive) {
                                     "Legacy root opt-in detected; system driver activation is locked and unverified."
                                 } else {
-                                    "Bootstrap metadata detected. Custom Vulkan loading and native hooks are disabled for safety; native GLES, Vulkan and HWUI remain unchanged."
+                                    "Bootstrap metadata detected. Native custom-driver hooks are disabled; Android native GLES, Vulkan and HWUI remain unchanged."
                                 },
                                 fontSize = 12.sp,
                                 color = TextSecondary,
