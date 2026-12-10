@@ -476,6 +476,28 @@ fun GameDetailSheet(
                                 color = TextSecondary
                             )
                         }
+                        if (selectedDriver != null) {
+                            val inventory = selectedDriver!!.artifactInventory
+                            Text(
+                                text = "Archive scan: ${inventory.scannedFiles} files • ${inventory.jsonFiles.size} JSON • ${inventory.nativeLibraries.size} native libraries",
+                                fontSize = 11.sp,
+                                color = TextSecondary
+                            )
+                            if (inventory.detectedAbis.isNotEmpty()) {
+                                Text(
+                                    text = "ELF ABIs: ${inventory.detectedAbis.joinToString()}",
+                                    fontSize = 11.sp,
+                                    color = TextSecondary
+                                )
+                            }
+                            if (inventory.dependencies.isNotEmpty()) {
+                                Text(
+                                    text = "Native dependencies: ${inventory.dependencies.size}",
+                                    fontSize = 11.sp,
+                                    color = TextSecondary
+                                )
+                            }
+                        }
                     }
                 }
                 Spacer(modifier = Modifier.height(16.dp))
