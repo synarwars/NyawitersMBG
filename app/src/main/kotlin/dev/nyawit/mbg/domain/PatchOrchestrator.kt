@@ -88,7 +88,7 @@ class PatchOrchestrator(
         game: GameApp,
         onProgress: ((step: String, progress: Float) -> Unit)? = null
     ): Result<Unit> = withContext(Dispatchers.IO) {
-        if (!privilegedClient.isRootModeActive()) {
+        if (!privilegedClient.hasRootExecutionAvailable()) {
             return@withContext Result.failure(IllegalStateException("Root access is required to remove a Zygisk driver configuration."))
         }
         onProgress?.invoke("Removing per-app driver configuration...", 0.5f)
