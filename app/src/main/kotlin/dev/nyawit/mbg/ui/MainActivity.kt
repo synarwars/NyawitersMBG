@@ -438,7 +438,7 @@ class MainActivity : ComponentActivity() {
                             onDismiss = {
                                 selectedGamePackage = null
                             },
-                            onPatchGame = { targetGame, driver, enableAngle ->
+                            onPatchGame = { targetGame, driver ->
                                 selectedGamePackage = null
 
                                 lifecycleScope.launch {
@@ -454,7 +454,6 @@ class MainActivity : ComponentActivity() {
                                     val res = orchestrator.patchAndInstallGame(
                                         targetGame,
                                         driver,
-                                        enableAngle
                                     ) { step, progress ->
                                         patchProgressStep = step
                                         patchProgressPercent = progress
