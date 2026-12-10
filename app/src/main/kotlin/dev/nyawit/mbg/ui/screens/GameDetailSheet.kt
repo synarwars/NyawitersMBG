@@ -348,7 +348,7 @@ fun GameDetailSheet(
                 // Action Buttons: Apply/Update & Restore
                 val buttonLabel = when {
                     game.hasCustomDriver && isRootMode -> "Root Driver Unavailable (Safety Lock)"
-                    game.hasCustomDriver -> "Update Custom Driver"
+                    game.hasCustomDriver -> "Update APK Patch (Custom Vulkan Disabled)"
                     isRootMode -> "Root Driver Unavailable (Safety Lock)"
                     else -> "Patch APK (Custom Vulkan Disabled)"
                 }
@@ -383,7 +383,7 @@ fun GameDetailSheet(
                     )
                 }
 
-                if (game.hasCustomDriver) {
+                if (game.hasCustomDriver && !isRootMode) {
                     Spacer(modifier = Modifier.height(10.dp))
                     OutlinedButton(
                         onClick = { onUnpatchGame(game) },
