@@ -46,6 +46,11 @@ class PatchOrchestrator(
         driver: DriverMetadata,
         onProgress: (step: String, progress: Float) -> Unit
     ): Result<Unit> = withContext(Dispatchers.IO) {
+        return@withContext Result.failure(
+            UnsupportedOperationException(
+                "Driver patching is temporarily locked until a verified isolated Vulkan loader and rollback tests are available. No APK or system graphics files were changed."
+            )
+        )
         if (privilegedClient.isRootModeActive() && !game.isPatched) {
             return@withContext applyDriverRootMode(game, driver, onProgress)
         }
