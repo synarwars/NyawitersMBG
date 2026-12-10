@@ -86,7 +86,6 @@ class DriverManager(private val context: Context) {
     fun buildConfigJson(
         targetPackage: String,
         driver: DriverMetadata,
-        enableAngle: Boolean = false,
         mode: String = "patch",
         carrierPackage: String = ""
     ): String {
@@ -118,7 +117,7 @@ class DriverManager(private val context: Context) {
             driverDir = if (mode == "root") "/data/adb/nyawitersmbg/drivers/$targetPackage" else "/data/user/0/$targetPackage/files/turnip/${driver.id}",
             driverName = resolvedLibName,
             hookLibDir = "",
-            enableAngle = enableAngle,
+            enableAngle = false,
             driverId = driver.id,
             driverTitle = driver.name,
             mode = mode,
