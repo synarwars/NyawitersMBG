@@ -208,21 +208,6 @@ class PrivilegedService : IPrivilegedService.Stub() {
         executeCommand(listOf("am", "force-stop", packageName))
     }
 
-    override fun setGlobalSetting(key: String, value: String?) {
-        Log.i(TAG, "setGlobalSetting: $key = $value")
-        if (value.isNullOrEmpty()) {
-            executeCommand(listOf("settings", "delete", "global", key))
-        } else {
-            executeCommand(listOf("settings", "put", "global", key, value))
-        }
-    }
-
-    override fun getGlobalSetting(key: String): String {
-        val res = executeCommand(listOf("settings", "get", "global", key))
-        val output = res.stdout.trim()
-        return if (output == "null") "" else output
-    }
-
     override fun stageDriverBundle(packageName: String, driverZipPath: String?, configJson: String): Boolean {
         return try {
             // Primary staging location: /data/local/tmp/nyawitersmbg/<packageName>
