@@ -85,42 +85,46 @@ fun PrivilegeModeBanner(
         }
 
         OperatingMode.SHIZUKU -> {
-            if (rootStatus.isRootAvailable) {
-                Card(
-                    modifier = modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = PrimaryBlue.copy(alpha = 0.14f))
+            Card(
+                modifier = modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = PrimaryBlue.copy(alpha = 0.14f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.CheckCircle,
-                            contentDescription = null,
-                            tint = PrimaryBlue,
-                            modifier = Modifier.size(24.dp)
+                    Icon(
+                        imageVector = Icons.Default.CheckCircle,
+                        contentDescription = null,
+                        tint = PrimaryBlue,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Shizuku Mode Active",
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp,
+                            color = TextPrimary
                         )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Shizuku Mode Active (APK Patching)",
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 13.sp,
-                                color = TextPrimary
-                            )
-                            Text(
-                                text = "Root (${rootStatus.providerName}) is also available for Zero-Patch mode.",
-                                fontSize = 11.sp,
-                                color = TextSecondary
-                            )
-                        }
+                        Text(
+                            text = if (rootStatus.isRootAvailable) {
+                                "Shizuku is connected. Root execution is also available through ${rootStatus.providerName}; per-app Zygisk injection is enabled."
+                            } else {
+                                "Shizuku shell operations are available. Native per-app driver injection requires Root or shell su access; no APK signing is used."
+                            },
+                            fontSize = 11.sp,
+                            color = TextSecondary
+                        )
+                    }
+                    if (rootStatus.isRootAvailable) {
                         Button(
                             onClick = { onChangeModePreference(ModePreference.ROOT) },
                             colors = ButtonDefaults.buttonColors(containerColor = PrimaryNeon),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                         ) {
-                            Text("Switch to Root", color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text("Use Root", color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -157,8 +161,8 @@ fun ShizukuBanner(
             ErrorRed.copy(alpha = 0.15f),
             Icons.Default.Warning,
             "Privilege Engine Not Connected",
-            "Grant Root in KernelSU/Magisk (Zero APK Patch) or start Shizuku (Non-Root APK Patch).",
-            null
+            "Start Shizuku to enable shell operations. Root is required only for native per-app injection.",
+            "Open Shizuku"
         )
         ShizukuState.READY -> Tuple5(
             SuccessGreen.copy(alpha = 0.15f),
