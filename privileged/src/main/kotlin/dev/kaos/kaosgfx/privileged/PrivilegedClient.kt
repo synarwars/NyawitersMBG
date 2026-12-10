@@ -34,12 +34,6 @@ enum class ModePreference(val label: String) {
     SHIZUKU("Shizuku Mode")
 }
 
-enum class AngleDriverType(val value: String) {
-    DEFAULT("default"),
-    ANGLE("angle"),
-    NATIVE("native")
-}
-
 class PrivilegedClient(private val context: Context) {
 
     companion object {
@@ -240,47 +234,7 @@ class PrivilegedClient(private val context: Context) {
         }
     }
 
-    suspend fun setAngleDriver(packageName: String, driverType: AngleDriverType): Result<Unit> = withContext(Dispatchers.IO) {
-        if (isRootModeActive()) {
-            return@withContext rootDriverManager.updateAngleSettingRoot(packageName, driverType)
-        }
-        val service = getService().getOrElse { return@withContext Result.failure(it) }
-        try {
-            val currentPkgs = service.getGlobalSetting("angle_gl_driver_selection_pkgs")
-                .split(",")
-                .filter { it.isNotBlank() }
-                .toMutableList()
-            val currentVals = service.getGlobalSetting("angle_gl_driver_selection_values")
-                .split(",")
-                .filter { it.isNotBlank() }
-                .toMutableList()
-
-            val index = currentPkgs.indexOf(packageName)
-            if (index >= 0) {
-                if (driverType == AngleDriverType.DEFAULT) {
-                    currentPkgs.removeAt(index)
-                    if (index < currentVals.size) currentVals.removeAt(index)
-                } else {
-                    if (index < currentVals.size) {
-                        currentVals[index] = driverType.value
-                    } else {
-                        currentVals.add(driverType.value)
-                    }
-                }
-            } else if (driverType != AngleDriverType.DEFAULT) {
-                currentPkgs.add(packageName)
-                currentVals.add(driverType.value)
-            }
-
-            service.setGlobalSetting("angle_gl_driver_selection_pkgs", currentPkgs.joinToString(","))
-            service.setGlobalSetting("angle_gl_driver_selection_values", currentVals.joinToString(","))
-            Result.success(Unit)
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
-    suspend fun stageDriver(packageName: String, driverZip: File?, configJson: String): Result<Unit> = withContext(Dispatchers.IO) {
+        suspend fun stageDriver(packageName: String, driverZip: File?, configJson: String): Result<Unit> = withContext(Dispatchers.IO) {
         val service = getService().getOrElse { return@withContext Result.failure(it) }
         try {
             val ok = service.stageDriverBundle(packageName, driverZip?.absolutePath, configJson)
