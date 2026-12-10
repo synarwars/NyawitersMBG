@@ -36,7 +36,6 @@ data class DriverConfig(
     val driverDir: String,
     val driverName: String,
     val hookLibDir: String = "",
-    val enableAngle: Boolean = false,
     val driverId: String = "",
     val driverTitle: String = "",
     val mode: String = "patch",
