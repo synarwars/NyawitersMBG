@@ -75,7 +75,7 @@ class DriverManager(private val context: Context) {
                 assetName = fileName,
                 releaseName = metaName,
                 tagName = metaVersion,
-                bodyText = metaDesc + " " + inventory.metadataFields.values.joinToString(" ")
+                bodyText = metaDesc + " " + inventory.metadataFields.values.joinToString(" ") + " " + inventory.textContents.values.joinToString(" ")
             )
             val driverType = GpuSupportParser.inferDriverType(
                 assetName = fileName,
