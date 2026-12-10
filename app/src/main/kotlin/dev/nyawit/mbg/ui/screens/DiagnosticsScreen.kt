@@ -97,7 +97,7 @@ fun DiagnosticsScreen(
                     DiagRow("GPU Identification", universalGpu.confidence.name)
                     DiagRow("GPU Generation", detectedGpu.gen.label)
                     DiagRow("HWUI / Skia Renderer", "System-managed; native HWUI is not modified")
-                    DiagRow("SkiaVK / SkiaGL", "Default system policy (read-only safety mode)")
+                    DiagRow("SkiaVK / SkiaGL", "System defaults retained; no global renderer override")
                     DiagRow("Raw KGSL / GL Renderer", detectedGpu.rawRenderer)
                     DiagRow("Android OS", "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
                     DiagRow("Kernel Page Size", "${detectedGpu.pageSizeKb * 1024} bytes (${detectedGpu.pageSizeKb} KB)")
@@ -140,9 +140,9 @@ fun DiagnosticsScreen(
                     DiagRow(
                         "Driver Injection Strategy",
                         if (operatingMode == OperatingMode.ROOT) {
-                            "Locked for system safety; no native graphics driver changes"
+                            "Per-app Zygisk Vulkan loader; native GLES and HWUI remain unchanged"
                         } else {
-                            "APK metadata/bootstrap only; custom Vulkan injection is fail-closed"
+                            "Shizuku diagnostics and package management; Root is required for Zygisk injection"
                         }
                     )
 
