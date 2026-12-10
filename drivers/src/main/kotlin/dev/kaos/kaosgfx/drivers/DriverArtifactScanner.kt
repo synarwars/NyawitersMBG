@@ -30,7 +30,9 @@ data class ArtifactInventory(
     val nativeLibraries: List<String> = emptyList(),
     val elfObjects: List<ElfArtifact> = emptyList(),
     val metadataFields: Map<String, String> = emptyMap(),
-    val warnings: List<String> = emptyList()
+    val warnings: List<String> = emptyList(),
+    val files: List<String> = emptyList(),
+    val fileTypes: Map<String, Int> = emptyMap()
 ) {
     val detectedAbis: List<String> get() = elfObjects.map { it.abi }.filter { it != "unknown" }.distinct().sorted()
     val dependencies: List<String> get() = elfObjects.flatMap { it.neededLibraries }.distinct().sorted()
@@ -58,14 +60,16 @@ object DriverArtifactScanner {
                     scannedFiles = 1,
                     nativeLibraries = listOf(file.name),
                     elfObjects = listOf(elf).filter { it.isElf },
-                    warnings = if (elf.isElf) emptyList() else listOf("${file.name} is not a valid ELF shared object")
+                    warnings = if (elf.isElf) emptyList() else listOf("${file.name} is not a valid ELF shared object"),
+                    files = listOf(file.name),
+                    fileTypes = mapOf("so" to 1)
                 )
             } catch (t: Throwable) {
                 ArtifactInventory(scannedFiles = 1, warnings = listOf("Cannot inspect ${file.name}: ${t.message}"))
             }
             file.extension.equals("json", true) -> try {
                 val fields = parseJsonFields(file.name, readBounded(file, MAX_JSON_BYTES))
-                ArtifactInventory(scannedFiles = 1, jsonFiles = listOf(file.name), metadataFields = fields)
+                ArtifactInventory(scannedFiles = 1, jsonFiles = listOf(file.name), metadataFields = fields, files = listOf(file.name), fileTypes = mapOf("json" to 1))
             } catch (t: Throwable) {
                 ArtifactInventory(scannedFiles = 1, jsonFiles = listOf(file.name), warnings = listOf("Cannot inspect ${file.name}: ${t.message}"))
             }
@@ -79,11 +83,16 @@ object DriverArtifactScanner {
         val elf = mutableListOf<ElfArtifact>()
         val fields = linkedMapOf<String, String>()
         val warnings = mutableListOf<String>()
+        val allFiles = mutableListOf<String>()
+        val fileTypes = linkedMapOf<String, Int>()
         var count = 0
         root.walkTopDown().filter { it.isFile }.forEach { f ->
             count++
             val relative = f.relativeTo(root).invariantSeparatorsPath
-            when (f.extension.lowercase()) {
+            allFiles += relative
+            val ext = f.extension.lowercase().ifBlank { "<none>" }
+            fileTypes[ext] = (fileTypes[ext] ?: 0) + 1
+            when (ext) {
                 "json" -> try {
                     jsonFiles += relative
                     fields.putAll(parseJsonFields(relative, readBounded(f, MAX_JSON_BYTES)))
@@ -99,7 +108,7 @@ object DriverArtifactScanner {
                 }
             }
         }
-        return ArtifactInventory(count, 0, jsonFiles, libraries, elf, fields, warnings)
+        return ArtifactInventory(count, 0, jsonFiles, libraries, elf, fields, warnings, allFiles, fileTypes)
     }
 
     private fun scanArchive(file: File): ArtifactInventory {
@@ -108,6 +117,8 @@ object DriverArtifactScanner {
         val elf = mutableListOf<ElfArtifact>()
         val fields = linkedMapOf<String, String>()
         val warnings = mutableListOf<String>()
+        val allFiles = mutableListOf<String>()
+        val fileTypes = linkedMapOf<String, Int>()
         var count = 0
         try {
             ZipFile(file).use { zip ->
@@ -137,7 +148,7 @@ object DriverArtifactScanner {
         } catch (t: Throwable) {
             warnings += "Archive scan failed: ${t.message ?: t.javaClass.simpleName}"
         }
-        return ArtifactInventory(count, count, jsonFiles, libraries, elf, fields, warnings)
+        return ArtifactInventory(count, count, jsonFiles, libraries, elf, fields, warnings, allFiles, fileTypes)
     }
 
     private fun readBounded(file: File, limit: Int): ByteArray =
