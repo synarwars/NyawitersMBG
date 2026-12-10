@@ -207,6 +207,7 @@ object GpuSupportParser {
         if (Regex("""\b(nvidia|tegra|geforce)\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)) vendors += GpuVendor.NVIDIA
         if (Regex("""\b(radeon|amd gpu)\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)) vendors += GpuVendor.AMD
         if (Regex("""\b(intel iris|intel uhd|intel gpu)\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)) vendors += GpuVendor.INTEL
+        if (parsed.supportedGens.isNotEmpty() || sourceRepo.contains("adreno", true)) vendors += GpuVendor.QUALCOMM
         val abis = Regex("""\b(arm64-v8a|armeabi-v7a|x86_64|x86|riscv64)\b""", RegexOption.IGNORE_CASE)
             .findAll(text).map { it.value.lowercase() }.toSet()
         val minApi = Regex("""(?:android|api)\s*(?:>=|:)?\s*(\d{2})""", RegexOption.IGNORE_CASE).find(text)?.groupValues?.get(1)?.toIntOrNull()
