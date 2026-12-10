@@ -464,7 +464,7 @@ class MainActivity : ComponentActivity() {
                                     if (res.isSuccess) {
                                         val msg =
                                             if (operatingMode == OperatingMode.ROOT) {
-                                                "Root driver activation is disabled for safety; no system driver was changed.""
+                                                "Root driver activation is disabled for safety; no system driver was changed."
                                             } else {
                                                 "APK patch installed for ${targetGame.appName}; custom Vulkan loading remains disabled for safety."
                                             }
