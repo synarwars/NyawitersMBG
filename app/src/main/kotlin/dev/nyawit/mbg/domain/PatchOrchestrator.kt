@@ -326,9 +326,6 @@ class PatchOrchestrator(
         if (!privilegedClient.isRootModeActive()) {
             return@withContext Result.failure(IllegalStateException("Root/Zygisk mode is not active."))
         }
-        if (game.isDenylisted) {
-            return@withContext Result.failure(SecurityException("Cannot patch ${game.appName}: ${game.denylistReason}"))
-        }
         try {
             onProgress("Preparing universal driver archive...", 0.12f)
             val selected = ensureDriverDownloaded(driver, onProgress, 0.15f, 0.35f)
