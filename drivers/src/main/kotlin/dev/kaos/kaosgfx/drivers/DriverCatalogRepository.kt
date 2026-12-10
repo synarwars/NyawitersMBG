@@ -308,10 +308,18 @@ class DriverCatalogRepository(private val context: Context) {
             } catch (_: Exception) {
             }
             val inventory = DriverArtifactScanner.scan(file)
-            val metadataLibrary = inventory.metadataFields.entries
-                .firstOrNull { it.key.substringAfterLast(':').substringAfterLast('.').equals("libraryName", true) }
-                ?.value?.trim()
-            if (!metadataLibrary.isNullOrBlank()) metaLib = metadataLibrary
+            fun metadataValue(field: String): String? = inventory.metadataFields.entries
+                .asSequence()
+                .filter { it.key.substringAfterLast(':').substringAfterLast('.').equals(field, true) }
+                .sortedBy { if (it.key.startsWith("meta.json:", true)) 0 else 1 }
+                .map { it.value.trim() }
+                .firstOrNull { it.isNotBlank() }
+
+            metadataValue("name")?.let { metaName = it }
+            metadataValue("description")?.let { metaDesc = it }
+            metadataValue("driverVersion")?.let { metaVersion = it }
+            metadataValue("author")?.let { metaAuthor = it }
+            metadataValue("libraryName")?.let { metaLib = it }
             val support = GpuSupportParser.parse(
                 assetName = file.name,
                 releaseName = metaName,
