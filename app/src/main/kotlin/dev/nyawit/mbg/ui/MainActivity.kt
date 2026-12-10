@@ -318,8 +318,15 @@ class MainActivity : ComponentActivity() {
                             },
                             onRequestShizuku = {
                                 lifecycleScope.launch {
-                                    app.privilegedClient.requestPermission()
+                                    val granted = app.privilegedClient.requestPermission()
                                     app.privilegedClient.refreshCapabilities()
+                                    if (!granted) {
+                                        Toast.makeText(
+                                            this@MainActivity,
+                                            "Shizuku service is unavailable or permission was not granted. Start Shizuku and authorize NyawitersMBG, then refresh.",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    }
                                 }
                             },
                             onRequestStorage = {
@@ -433,7 +440,7 @@ class MainActivity : ComponentActivity() {
                             game = game,
                             availableDrivers = catalogDrivers,
                             detectedGpu = detectedGpu,
-                            isRootMode = operatingMode == OperatingMode.ROOT,
+                            isRootMode = rootStatus.isRootAvailable,
                             privilegedClient = app.privilegedClient,
                             onDismiss = {
                                 selectedGamePackage = null
