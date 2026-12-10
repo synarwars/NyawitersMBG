@@ -271,49 +271,7 @@ class RootDriverManager(
         res.stdout.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
     }
 
-    suspend fun updateAngleSettingRoot(packageName: String, driverType: AngleDriverType): Result<Unit> = withContext(Dispatchers.IO) {
-        val getRes = execRoot(
-            """
-            echo "PKGS=$(settings get global angle_gl_driver_selection_pkgs)"
-            echo "VALS=$(settings get global angle_gl_driver_selection_values)"
-            """.trimIndent()
-        )
-        if (!getRes.isSuccess) return@withContext Result.failure(RuntimeException(getRes.combined))
-
-        val lines = getRes.stdout.lines()
-        val rawPkgs = lines.firstOrNull { it.startsWith("PKGS=") }?.substringAfter("PKGS=")?.trim().orEmpty()
-        val rawVals = lines.firstOrNull { it.startsWith("VALS=") }?.substringAfter("VALS=")?.trim().orEmpty()
-
-        val currentPkgs = if (rawPkgs == "null" || rawPkgs.isBlank()) mutableListOf() else rawPkgs.split(",").filter { it.isNotBlank() }.toMutableList()
-        val currentVals = if (rawVals == "null" || rawVals.isBlank()) mutableListOf() else rawVals.split(",").filter { it.isNotBlank() }.toMutableList()
-
-        val index = currentPkgs.indexOf(packageName)
-        if (index >= 0) {
-            if (driverType == AngleDriverType.DEFAULT) {
-                currentPkgs.removeAt(index)
-                if (index < currentVals.size) currentVals.removeAt(index)
-            } else {
-                if (index < currentVals.size) currentVals[index] = driverType.value else currentVals.add(driverType.value)
-            }
-        } else if (driverType != AngleDriverType.DEFAULT) {
-            currentPkgs.add(packageName)
-            currentVals.add(driverType.value)
-        }
-
-        val setScript = buildString {
-            if (currentPkgs.isEmpty()) {
-                appendLine("settings delete global angle_gl_driver_selection_pkgs")
-                appendLine("settings delete global angle_gl_driver_selection_values")
-            } else {
-                appendLine("settings put global angle_gl_driver_selection_pkgs '${currentPkgs.joinToString(",")}'")
-                appendLine("settings put global angle_gl_driver_selection_values '${currentVals.joinToString(",")}'")
-            }
-        }
-        val setRes = execRoot(setScript)
-        if (setRes.isSuccess) Result.success(Unit) else Result.failure(RuntimeException(setRes.combined))
-    }
-
-    suspend fun getDriverConfigRoot(packageName: String): String = withContext(Dispatchers.IO) {
+        suspend fun getDriverConfigRoot(packageName: String): String = withContext(Dispatchers.IO) {
         val localDownloadCfg = File("/sdcard/Download/NyawitersMBG/configs/$packageName.json")
         if (localDownloadCfg.exists() && localDownloadCfg.canRead()) {
             return@withContext localDownloadCfg.readText()
