@@ -60,7 +60,7 @@ fun GameDetailSheet(
     isRootMode: Boolean = false,
     privilegedClient: PrivilegedClient? = null,
     onDismiss: () -> Unit,
-    onPatchGame: (GameApp, DriverMetadata, Boolean) -> Unit,
+    onPatchGame: (GameApp, DriverMetadata) -> Unit,
     onUnpatchGame: (GameApp) -> Unit
 ) {
     // Read active staged driver config for this game
@@ -92,10 +92,9 @@ fun GameDetailSheet(
             val driverName = extractJsonField(json, "driverName")
             val driverId = extractJsonField(json, "driverId")
             val driverTitle = extractJsonField(json, "driverTitle")
-            val enableAngle = json.contains("\"enableAngle\": true")
             val mode = extractJsonField(json, "mode") ?: "patch"
             val carrier = extractJsonField(json, "carrierPackage") ?: ""
-            listOf(driverDir, driverName, driverId, driverTitle, if (enableAngle) "true" else "false", mode, carrier)
+            listOf(driverDir, driverName, driverId, driverTitle, mode, carrier)
         } else null
     }
 
@@ -156,9 +155,6 @@ fun GameDetailSheet(
         }
     }
 
-    var enableAngle by remember(activeConfig) {
-        mutableStateOf(activeConfig?.getOrNull(4) == "true")
-    }
     var driverSearchQuery by rememberSaveable { mutableStateOf("") }
 
     val filteredDrivers = remember(availableDrivers, compatibleDrivers, showIncompatibleDrivers, driverSearchQuery) {
@@ -347,28 +343,6 @@ fun GameDetailSheet(
                     Spacer(modifier = Modifier.height(16.dp))
                 }
 
-                // ANGLE GLES Toggle
-                Card(
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = SurfaceVariantDark),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Enable ANGLE for OpenGL ES", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = TextPrimary)
-                            Text("Translates OpenGL ES calls to Vulkan through ANGLE runtime (Native Adreno GLES used by default).", fontSize = 12.sp, color = TextSecondary)
-                        }
-                        Switch(
-                            checked = enableAngle,
-                            onCheckedChange = { enableAngle = it },
-                            colors = SwitchDefaults.colors(checkedThumbColor = PrimaryNeon, checkedTrackColor = PrimaryBlue)
-                        )
-                    }
-                }
-
                 Spacer(modifier = Modifier.height(14.dp))
 
                 // Action Buttons: Apply/Update & Restore
@@ -383,7 +357,7 @@ fun GameDetailSheet(
                     onClick = {
                         val drv = selectedDriver
                         if (drv != null) {
-                            onPatchGame(game, drv, enableAngle)
+                            onPatchGame(game, drv)
                         }
                     },
                     enabled = selectedDriver != null && (!game.isDenylisted || isRootMode),
