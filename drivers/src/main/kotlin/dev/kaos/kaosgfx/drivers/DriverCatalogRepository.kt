@@ -265,6 +265,11 @@ class DriverCatalogRepository(private val context: Context) {
             if (localZip != null && localZip.exists()) {
                 driver.isInstalled = true
                 driver.localPath = localZip.absolutePath
+                driver.artifactInventory = DriverArtifactScanner.scan(localZip)
+                val discoveredLibrary = driver.artifactInventory.metadataFields.entries
+                    .firstOrNull { it.key.substringAfterLast(':').substringAfterLast('.').equals("libraryName", true) }
+                    ?.value?.trim()
+                if (!discoveredLibrary.isNullOrBlank()) driver.libraryName = discoveredLibrary
             } else {
                 driver.isInstalled = false
                 driver.localPath = null
