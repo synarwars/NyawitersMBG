@@ -152,81 +152,80 @@ class MainActivity : Activity() {
     }
 
     private fun runVulkanScan() {
-        verdictBadge.text = "🔍 Probing Vulkan driver in-process..."
+        verdictBadge.text = "Running isolated custom-driver validation..."
         verdictBadge.setTextColor(Color.YELLOW)
 
         Thread {
             try {
-                // Read staged NyawitersMBG config
                 val config = readActiveConfig()
-
-                // Refresh hook state if injected TurnipAppComponentFactory is present
-                try {
-                    val factoryClz = Class.forName("dev.nyawit.mbg.bootstrap.TurnipAppComponentFactory")
-                    val refreshMethod = factoryClz.getMethod("nativeRefreshHooks")
-                    refreshMethod.invoke(null)
-                    Log.i(TAG, "Explicitly called nativeRefreshHooks before runStandardVulkanProbe")
-                } catch (t: Throwable) {
-                    Log.i(TAG, "Factory refresh note: ${t.message}")
+                val customResult = if (config == null) {
+                    "SKIPPED: No staged custom-driver configuration was found."
+                } else {
+                    val driverDir = File(config.driverDir)
+                    val driverFile = File(driverDir, config.driverName)
+                    if (!driverDir.isDirectory || !driverFile.isFile || !driverFile.canRead()) {
+                        "ERROR: Configured custom driver is missing or unreadable: ${driverFile.absolutePath}"
+                    } else {
+                        runProbe(
+                            applicationInfo.nativeLibraryDir ?: filesDir.absolutePath,
+                            driverDir.absolutePath,
+                            config.driverName
+                        )
+                    }
                 }
 
-                val probeResult = runStandardVulkanProbe()
-
+                // This second probe is the stock Android loader baseline. It is deliberately
+                // separate from the custom loader probe and never changes the system driver.
+                val stockResult = runStandardVulkanProbe()
                 runOnUiThread {
-                    updateUiWithProbeResult(config, probeResult)
+                    updateUiWithProbeResult(config, customResult, stockResult)
                 }
             } catch (e: Throwable) {
-                Log.e(TAG, "Error running probe", e)
+                Log.e(TAG, "Error running Vulkan validation", e)
                 runOnUiThread {
-                    verdictBadge.text = "❌ Probe Error: ${e.message}"
+                    verdictBadge.text = "Validation Error: ${e.message}"
                     verdictBadge.setTextColor(Color.RED)
-                    rawLogText.append("\nException during probe: ${e.message}\n${Log.getStackTraceString(e)}")
+                    rawLogText.append("\nException during validation: ${e.message}\n${Log.getStackTraceString(e)}")
                 }
             }
         }.start()
     }
 
-    private fun updateUiWithProbeResult(config: DriverConfig?, result: String) {
-        rawLogText.text = "=== LIVE VULKAN PROBE RESULT ===\n$result\n"
+    private fun updateUiWithProbeResult(config: DriverConfig?, customResult: String, stockResult: String) {
+        rawLogText.text = "=== CUSTOM DRIVER LOAD TEST ===\n$customResult\n\n=== STOCK ANDROID VULKAN BASELINE ===\n$stockResult\n"
 
-        // Parse probe lines
-        var deviceName = "Unknown Device"
-        var driverName = "Unknown Driver"
-        var driverInfo = "Unknown Info"
-        var driverId = ""
-        var apiVersion = "Unknown API"
+        val customSucceeded = customResult.startsWith("SUCCESS")
+        val customDevice = customResult.lineSequence()
+            .firstOrNull { it.trim().startsWith("Device Name:") }
+            ?.substringAfter("Device Name:")?.trim().orEmpty()
+        val customDriver = customResult.lineSequence()
+            .firstOrNull { it.trim().startsWith("Driver Name:") }
+            ?.substringAfter("Driver Name:")?.trim().orEmpty()
+        val customInfo = customResult.lineSequence()
+            .firstOrNull { it.trim().startsWith("Driver Info:") }
+            ?.substringAfter("Driver Info:")?.trim().orEmpty()
+        val stockDevice = stockResult.lineSequence()
+            .firstOrNull { it.trim().startsWith("Device [0]:") }
+            ?.substringAfter("Device [0]:")?.trim().orEmpty()
 
-        for (line in result.lines()) {
-            val trimmed = line.trim()
-            when {
-                trimmed.startsWith("Device [0]:") -> deviceName = trimmed.substringAfter("Device [0]:").trim()
-                trimmed.startsWith("Driver Name:") -> driverName = trimmed.substringAfter("Driver Name:").trim()
-                trimmed.startsWith("Driver Info:") -> driverInfo = trimmed.substringAfter("Driver Info:").trim()
-                trimmed.startsWith("Driver ID:") -> driverId = trimmed.substringAfter("Driver ID:").trim()
-                trimmed.startsWith("API Version:") -> apiVersion = trimmed.substringAfter("API Version:").trim()
-            }
-        }
-
-        driverTitleText.text = "🎮 Device: $deviceName"
-        driverDetailsText.text = "🔧 Driver: $driverName ($driverInfo)\n📊 API Version: $apiVersion  •  Driver ID: $driverId"
-
-        val isTurnip = driverName.contains("turnip", ignoreCase = true) ||
-                driverInfo.contains("mesa", ignoreCase = true) ||
-                driverId == "18"
-
-        if (isTurnip) {
-            verdictBadge.text = "🟢 CUSTOM TURNIP DRIVER ACTIVE"
+        if (customSucceeded) {
+            verdictBadge.text = "CUSTOM DRIVER LOAD AND VULKAN ENUMERATION PASSED"
             verdictBadge.setTextColor(Color.parseColor("#00E676"))
+            driverTitleText.text = "Custom Driver Device: ${customDevice.ifBlank { "Detected" }}"
+            driverDetailsText.text = "Custom Driver: ${customDriver.ifBlank { "Unknown" }} (${customInfo.ifBlank { "No driver details" }})\nStock baseline: ${stockDevice.ifBlank { "Unavailable" }}"
         } else {
-            verdictBadge.text = "⚪ STOCK SYSTEM DRIVER ACTIVE (Qualcomm Adreno)"
-            verdictBadge.setTextColor(Color.parseColor("#E0E0E0"))
+            verdictBadge.text = "CUSTOM DRIVER TEST FAILED OR NOT CONFIGURED"
+            verdictBadge.setTextColor(Color.RED)
+            driverTitleText.text = "Stock Vulkan Device: ${stockDevice.ifBlank { "Unavailable" }}"
+            driverDetailsText.text = customResult.lineSequence().firstOrNull()?.take(240)
+                ?: "Custom driver validation did not complete."
         }
 
         if (config != null) {
-            val title = config.driverTitle.ifBlank { config.driverId.ifBlank { "Custom Staged Driver" } }
-            configDetailsText.text = "📁 NyawitersMBG Config: $title\n🎯 Target Binary: ${config.driverName}\n📂 Staged Dir: ${config.driverDir}"
+            val title = config.driverTitle.ifBlank { config.driverId.ifBlank { "Staged Custom Driver" } }
+            configDetailsText.text = "Configured Driver: $title\nTarget Binary: ${config.driverName}\nDriver Directory: ${config.driverDir}"
         } else {
-            configDetailsText.text = "📁 NyawitersMBG Config: None detected (Stock Mode)"
+            configDetailsText.text = "Custom Driver: Not configured. Stock baseline only."
         }
     }
 
