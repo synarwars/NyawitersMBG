@@ -12,7 +12,7 @@ data class DriverMetadata(
     val downloadUrl: String,
     val fileName: String,
     val fileSize: Long = 0L,
-    val libraryName: String = "libvulkan_freedreno.so",
+    var libraryName: String = "libvulkan_freedreno.so",
     val sourceRepo: String = "",
     val releaseDate: String = "",
     val gpuSupport: GpuSupport = GpuSupport(),
