@@ -7,7 +7,6 @@ import dev.nyawit.mbg.drivers.DriverManager
 import dev.nyawit.mbg.drivers.DriverMetadata
 import dev.nyawit.mbg.patcher.ApkPatcherEngine
 import dev.nyawit.mbg.signing.SigningKeyManager
-import dev.nyawit.mbg.privileged.AngleDriverType
 import dev.nyawit.mbg.privileged.PrivilegedClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -45,11 +44,10 @@ class PatchOrchestrator(
     suspend fun patchAndInstallGame(
         game: GameApp,
         driver: DriverMetadata,
-        enableAngle: Boolean,
         onProgress: (step: String, progress: Float) -> Unit
     ): Result<Unit> = withContext(Dispatchers.IO) {
         if (privilegedClient.isRootModeActive() && !game.isPatched) {
-            return@withContext applyDriverRootMode(game, driver, enableAngle, onProgress)
+            return@withContext applyDriverRootMode(game, driver, onProgress)
         }
 
         if (game.isDenylisted) {
@@ -145,7 +143,7 @@ class PatchOrchestrator(
                 .getOrElse { return@withContext Result.failure(it) }
 
             onProgress("Staging ${driverToStage.name} bundle into external storage...", 0.78f)
-            val configJson = driverManager.buildConfigJson(game.packageName, driverToStage, enableAngle, mode = "patch")
+            val configJson = driverManager.buildConfigJson(game.packageName, driverToStage, mode = "patch")
             val driverZip = resolveLocalDriverZip(driverToStage)
             val stageResult = privilegedClient.stageDriver(game.packageName, driverZip, configJson)
             if (stageResult.isFailure) {
@@ -159,11 +157,6 @@ class PatchOrchestrator(
             } catch (e: Exception) {
                 Log.w(TAG, "Failed writing local config copy: ${e.message}")
             }
-
-            // Step 5: Configure ANGLE GLES driver selection
-            onProgress("Configuring graphics driver routing...", 0.9f)
-            val angleType = if (enableAngle) AngleDriverType.ANGLE else AngleDriverType.DEFAULT
-            privilegedClient.setAngleDriver(game.packageName, angleType)
 
             // Step 6: Force stop to apply changes
             onProgress("Finalizing setup and stopping stale process...", 1.0f)
@@ -184,7 +177,6 @@ class PatchOrchestrator(
     suspend fun applyDriverRootMode(
         game: GameApp,
         driver: DriverMetadata,
-        enableAngle: Boolean,
         onProgress: (step: String, progress: Float) -> Unit
     ): Result<Unit> = withContext(Dispatchers.IO) {
         try {
@@ -202,7 +194,6 @@ class PatchOrchestrator(
             val configJson = driverManager.buildConfigJson(
                 targetPackage = game.packageName,
                 driver = readyDriver,
-                enableAngle = enableAngle,
                 mode = "root",
                 carrierPackage = carrier.packageName
             )
@@ -213,7 +204,6 @@ class PatchOrchestrator(
                 driverZip = driverZip,
                 libraryNameHint = readyDriver.libraryName,
                 configJson = configJson,
-                enableAngle = enableAngle
             )
             if (applyRes.isFailure) {
                 return@withContext Result.failure(
@@ -293,7 +283,6 @@ class PatchOrchestrator(
                 if (localConfig.exists()) localConfig.delete()
             } catch (ignored: Exception) {}
 
-            privilegedClient.setAngleDriver(game.packageName, AngleDriverType.DEFAULT)
             privilegedClient.forceStop(game.packageName)
             onProgress?.invoke("Stock configuration restored successfully!", 1.0f)
 
