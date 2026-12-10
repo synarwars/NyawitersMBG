@@ -21,7 +21,7 @@ interface IPrivilegedService {
     void forceStop(String packageName);
 
     /**
-     * Sets a Settings.Global value (e.g. angle_gl_driver_selection_pkgs).
+     * Sets a Settings.Global value for privileged diagnostics; graphics-routing writes are not used by the app.
      */
     void setGlobalSetting(String key, String value);
 
