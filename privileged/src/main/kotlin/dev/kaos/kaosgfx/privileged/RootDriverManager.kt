@@ -237,201 +237,22 @@ class RootDriverManager(
         libraryNameHint: String,
         configJson: String,
     ): Result<CarrierInfo> = withContext(Dispatchers.IO) {
-        val carrier = resolveCarrierPackage().getOrElse { return@withContext Result.failure(it) }
-
-        // 1. Extract the .so from the AdrenoTools / Turnip .zip into shared staging or world-readable cache
-        val sharedDir = File("/sdcard/Download/NyawitersMBG")
-        val extractedSo = if (sharedDir.exists() || sharedDir.mkdirs()) {
-            File(sharedDir, ".root_staged_${packageName}_vulkan.so")
-        } else {
-            File(context.cacheDir, "root_staged_${packageName}_vulkan.so")
-        }
-        try {
-            extractVulkanSoFromZip(driverZip, libraryNameHint, extractedSo)
-            extractedSo.setReadable(true, false)
-        } catch (e: Exception) {
-            return@withContext Result.failure(RuntimeException("Failed to extract Vulkan .so from ${driverZip.name}: ${e.message}", e))
-        }
-
-        // 2. Stage extracted .so to world-accessible path or copy directly via su from our app cache path.
-        // Note: In Android's GraphicsEnvironment updatable-driver path, BOTH libvulkan.so and libEGL.so
-        // switch to the carrier's linker namespace. Since custom Turnip/AdrenoTools zips only ship a
-        // Vulkan ICD (vulkan.*.so) and no standalone GLES driver, ANGLE must be enabled for opted-in
-        // packages so libEGL.so routes OpenGL ES calls onto the custom Vulkan driver instead of aborting.
-        val srcPath = extractedSo.absolutePath
-        writeRootDriverConfigs(packageName, configJson)
-
-        val script = """
-            set -e
-            mkdir -p "$KAOS_ROOT_DIR/drivers/$packageName/hal_override"
-            mkdir -p "/data/local/tmp/nyawitersmbg/$packageName"
-            mkdir -p "/sdcard/Download/NyawitersMBG/configs"
-
-            # Save original stock ro.gfx.driver.0 once
-            CUR_DRV0=$(getprop ro.gfx.driver.0)
-            if [ ! -f "$STOCK_PROP_FILE" ] && [ -n "${'$'}CUR_DRV0" ] && [ "${'$'}CUR_DRV0" != "${carrier.packageName}" ]; then
-                echo "${'$'}CUR_DRV0" > "$STOCK_PROP_FILE"
-            fi
-
-            # Copy driver .so into per-app root store
-            cp "$srcPath" "$KAOS_ROOT_DIR/drivers/$packageName/vulkan.adreno.so"
-            chmod 755 "$KAOS_ROOT_DIR/drivers/$packageName/vulkan.adreno.so"
-
-            # Also prepare a live-gpu-driver compatible HAL override copy (same_process_hal_file)
-            cp "$srcPath" "$KAOS_ROOT_DIR/drivers/$packageName/hal_override/vulkan.adreno.so"
-            chmod 644 "$KAOS_ROOT_DIR/drivers/$packageName/hal_override/vulkan.adreno.so"
-            chcon u:object_r:same_process_hal_file:s0 "$KAOS_ROOT_DIR/drivers/$packageName/hal_override/vulkan.adreno.so" 2>/dev/null || true
-
-            # Prepare carrier lib/arm64 directory (with overlay mount if carrier is on read-only /system)
-            if [ "${carrier.requiresOverlayMount}" = "true" ]; then
-                OVERLAY_DIR="$KAOS_ROOT_DIR/carrier_overlay/${carrier.packageName}"
-                mkdir -p "${'$'}OVERLAY_DIR/lib/arm64"
-                cp -f "${carrier.codePath}/"*.apk "${'$'}OVERLAY_DIR/" 2>/dev/null || true
-                if ! mount | grep -q "on ${carrier.codePath} "; then
-                    chcon -R u:object_r:system_file:s0 "${'$'}OVERLAY_DIR" 2>/dev/null || true
-                    mount --bind "${'$'}OVERLAY_DIR" "${carrier.codePath}"
-                fi
-            fi
-
-            mkdir -p "${carrier.libArm64Dir}"
-            rm -f "${carrier.libArm64Dir}/"*.so 2>/dev/null || true
-            VK_HW=$(getprop ro.hardware.vulkan)
-            [ -z "${'$'}VK_HW" ] && VK_HW="adreno"
-            BOARD_PLT=$(getprop ro.board.platform)
-
-            cp -f "$srcPath" "${carrier.libArm64Dir}/vulkan.${'$'}VK_HW.so"
-            chown system:system "${carrier.libArm64Dir}/vulkan.${'$'}VK_HW.so"
-            chmod 755 "${carrier.libArm64Dir}/vulkan.${'$'}VK_HW.so"
-
-            if [ -n "${'$'}BOARD_PLT" ] && [ "${'$'}BOARD_PLT" != "${'$'}VK_HW" ]; then
-                cp -f "$srcPath" "${carrier.libArm64Dir}/vulkan.${'$'}BOARD_PLT.so"
-                chown system:system "${carrier.libArm64Dir}/vulkan.${'$'}BOARD_PLT.so"
-                chmod 755 "${carrier.libArm64Dir}/vulkan.${'$'}BOARD_PLT.so"
-            fi
-
-            if [ "${carrier.requiresOverlayMount}" = "true" ]; then
-                chcon -R u:object_r:system_file:s0 "${carrier.libArm64Dir}" 2>/dev/null || true
-            else
-                chcon -R u:object_r:apk_data_file:s0 "${carrier.libArm64Dir}" 2>/dev/null || true
-            fi
-
-            # Point ro.gfx.driver.0 to the carrier package via resetprop
-            if [ -x /data/adb/ksu/bin/resetprop ]; then
-                /data/adb/ksu/bin/resetprop ro.gfx.driver.0 "${carrier.packageName}"
-            elif [ -x /data/adb/ap/bin/resetprop ]; then
-                /data/adb/ap/bin/resetprop ro.gfx.driver.0 "${carrier.packageName}"
-            elif command -v magisk >/dev/null 2>&1; then
-                magisk resetprop ro.gfx.driver.0 "${carrier.packageName}"
-            elif command -v resetprop >/dev/null 2>&1; then
-                resetprop ro.gfx.driver.0 "${carrier.packageName}"
-            fi
-
-            # Opt-in the target package in Settings.Global.updatable_driver_production_opt_in_apps
-            CUR_OPT_IN=$(settings get global updatable_driver_production_opt_in_apps)
-            [ "${'$'}CUR_OPT_IN" = "null" ] && CUR_OPT_IN=""
-            NEW_OPT_IN=$(echo "${'$'}CUR_OPT_IN" | tr ',' '\n' | grep -v '^$' | grep -vxF "$packageName" | tr '\n' ',' | sed 's/,$//')
-            if [ -z "${'$'}NEW_OPT_IN" ]; then
-                NEW_OPT_IN="$packageName"
-            else
-                NEW_OPT_IN="${'$'}NEW_OPT_IN,$packageName"
-            fi
-            settings put global updatable_driver_production_opt_in_apps "${'$'}NEW_OPT_IN"
-
-            # Ensure package is not in opt_out list
-            CUR_OPT_OUT=$(settings get global updatable_driver_production_opt_out_apps)
-            if [ "${'$'}CUR_OPT_OUT" != "null" ] && [ -n "${'$'}CUR_OPT_OUT" ]; then
-                NEW_OPT_OUT=$(echo "${'$'}CUR_OPT_OUT" | tr ',' '\n' | grep -v '^$' | grep -vxF "$packageName" | tr '\n' ',' | sed 's/,$//')
-                if [ -z "${'$'}NEW_OPT_OUT" ]; then
-                    settings delete global updatable_driver_production_opt_out_apps
-                else
-                    settings put global updatable_driver_production_opt_out_apps "${'$'}NEW_OPT_OUT"
-                fi
-            fi
-
-            # Force-stop target app so next launch unloads Zygote builtin driver and loads our custom driver
-            am force-stop "$packageName"
-            echo "ROOT_APPLY_OK"
-        """.trimIndent()
-
-        val res = execRoot(script)
-        extractedSo.delete()
-
-        if (!res.isSuccess || !res.stdout.contains("ROOT_APPLY_OK")) {
-            return@withContext Result.failure(
-                RuntimeException("Root driver injection failed (exit ${res.exitCode}): ${res.combined}")
+        Result.failure(
+            UnsupportedOperationException(
+                "Root driver apply is disabled until carrier backups, isolated overlays, and verified rollback are implemented."
             )
-        }
-
-        Result.success(carrier)
+        )
     }
 
     /**
      * Removes the per-app Root driver override for [packageName] and restores stock driver behavior.
      */
     suspend fun removeRootDriver(packageName: String): Result<Unit> = withContext(Dispatchers.IO) {
-        val carrier = resolveCarrierPackage().getOrNull()
-        val carrierLibDir = carrier?.libArm64Dir ?: ""
-
-        val script = """
-            # Remove package from updatable_driver_production_opt_in_apps
-            CUR_OPT_IN=$(settings get global updatable_driver_production_opt_in_apps)
-            [ "${'$'}CUR_OPT_IN" = "null" ] && CUR_OPT_IN=""
-            NEW_OPT_IN=$(echo "${'$'}CUR_OPT_IN" | tr ',' '\n' | grep -v '^$' | grep -vxF "$packageName" | tr '\n' ',' | sed 's/,$//')
-            if [ -z "${'$'}NEW_OPT_IN" ]; then
-                settings delete global updatable_driver_production_opt_in_apps
-            else
-                settings put global updatable_driver_production_opt_in_apps "${'$'}NEW_OPT_IN"
-            fi
-
-            # Remove per-app files
-            rm -rf "$KAOS_ROOT_DIR/drivers/$packageName"
-            rm -rf "/data/local/tmp/nyawitersmbg/$packageName"
-            rm -f "/sdcard/Download/NyawitersMBG/configs/$packageName.json"
-            rm -rf "/sdcard/Android/data/$packageName/files/nyawitersmbg"
-
-            # If no apps remain opted in, clean carrier dir and restore stock ro.gfx.driver.0
-            if [ -z "${'$'}NEW_OPT_IN" ]; then
-                if [ -n "$carrierLibDir" ]; then
-                    rm -f "$carrierLibDir"/vulkan.*.so 2>/dev/null || true
-                fi
-                if [ -f "$STOCK_PROP_FILE" ]; then
-                    STOCK_DRV=$(cat "$STOCK_PROP_FILE")
-                    if [ -n "${'$'}STOCK_DRV" ]; then
-                        if [ -x /data/adb/ksu/bin/resetprop ]; then
-                            /data/adb/ksu/bin/resetprop ro.gfx.driver.0 "${'$'}STOCK_DRV"
-                        elif [ -x /data/adb/ap/bin/resetprop ]; then
-                            /data/adb/ap/bin/resetprop ro.gfx.driver.0 "${'$'}STOCK_DRV"
-                        elif command -v magisk >/dev/null 2>&1; then
-                            magisk resetprop ro.gfx.driver.0 "${'$'}STOCK_DRV"
-                        elif command -v resetprop >/dev/null 2>&1; then
-                            resetprop ro.gfx.driver.0 "${'$'}STOCK_DRV"
-                        fi
-                    fi
-                fi
-            else
-                # Another app is still opted in: ensure its staged driver is active in carrierLibDir
-                LAST_PKG=$(echo "${'$'}NEW_OPT_IN" | tr ',' '\n' | tail -n 1)
-                if [ -n "${'$'}LAST_PKG" ] && [ -f "$KAOS_ROOT_DIR/drivers/${'$'}LAST_PKG/vulkan.adreno.so" ] && [ -n "$carrierLibDir" ]; then
-                    VK_HW=$(getprop ro.hardware.vulkan)
-                    [ -z "${'$'}VK_HW" ] && VK_HW="adreno"
-                    cp -f "$KAOS_ROOT_DIR/drivers/${'$'}LAST_PKG/vulkan.adreno.so" "$carrierLibDir/vulkan.${'$'}VK_HW.so"
-                    chown system:system "$carrierLibDir/vulkan.${'$'}VK_HW.so"
-                    chmod 755 "$carrierLibDir/vulkan.${'$'}VK_HW.so"
-                    chcon u:object_r:apk_data_file:s0 "$carrierLibDir/vulkan.${'$'}VK_HW.so" 2>/dev/null || true
-                fi
-            fi
-
-            am force-stop "$packageName"
-            echo "ROOT_REMOVE_OK"
-        """.trimIndent()
-
-        val res = execRoot(script)
-
-        if (res.isSuccess) {
-            Result.success(Unit)
-        } else {
-            Result.failure(RuntimeException("Failed removing root driver for $packageName: ${res.combined}"))
-        }
+        Result.failure(
+            UnsupportedOperationException(
+                "Root driver removal is disabled because the previous carrier mutation path cannot guarantee restoration of unrelated system files."
+            )
+        )
     }
 
     suspend fun getOptedInRootPackages(): Set<String> = withContext(Dispatchers.IO) {
