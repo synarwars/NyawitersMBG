@@ -197,9 +197,11 @@ fun DiagnosticsScreen(
                         isProbing = true
                         val refreshedMode = privilegedClient.refreshCapabilities()
                         val rStat = privilegedClient.rootStatus.value
-                        val carrier = privilegedClient.rootDriverManager.resolveCarrierPackage().getOrNull()
-                        val optedIn = if (rStat.isRootAvailable) {
-                            privilegedClient.rootDriverManager.getOptedInRootPackages()
+                        val zygiskInstalled = if (rStat.isRootAvailable) {
+                            privilegedClient.rootDriverManager.isZygiskModuleInstalled()
+                        } else false
+                        val stagedPackages = if (rStat.isRootAvailable) {
+                            privilegedClient.rootDriverManager.getStagedRootPackages()
                         } else emptySet()
 
                         probeOutput = buildString {
@@ -210,9 +212,10 @@ fun DiagnosticsScreen(
                             appendLine("• Active Mode: ${refreshedMode.label}")
                             if (rStat.isRootAvailable) {
                                 appendLine("• Root Provider: ${rStat.providerName}")
-                                appendLine("• Carrier Package: ${carrier?.packageName ?: "None"} (${carrier?.libArm64Dir ?: "N/A"})")
-                                appendLine("• ro.gfx.driver.0: ${rStat.activeCarrierPkg}")
-                                appendLine("• Opted-in Zero-Patch Apps: ${if (optedIn.isEmpty()) "(none)" else optedIn.joinToString(", ")}")
+                                appendLine("• NyawitersMBG Zygisk Module: ${if (zygiskInstalled) "Installed and enabled" else "Not installed or disabled"}")
+                                appendLine("• Per-app staged drivers: ${if (stagedPackages.isEmpty()) "(none)" else stagedPackages.joinToString(", ")}")
+                                appendLine("• System graphics properties: read-only; no global renderer override")
+                                appendLine("• Native GLES / HWUI: left unchanged")
                             } else {
                                 appendLine("• Root Provider: Not granted")
                             }
