@@ -169,6 +169,7 @@ fun GameDetailSheet(
     }
 
     var driverSearchQuery by rememberSaveable { mutableStateOf("") }
+    var showDriverVersionOverlay by rememberSaveable { mutableStateOf(true) }
 
     val filteredDrivers = remember(availableDrivers, compatibleDrivers, showIncompatibleDrivers, driverSearchQuery) {
         val baseList = if (showIncompatibleDrivers) availableDrivers else compatibleDrivers
@@ -297,7 +298,20 @@ fun GameDetailSheet(
             } else {
                 // Live Pipeline Status Card (if Patched or Root Active)
                 if (game.hasCustomDriver && !isRootMode) {
-                    val activeCarrier = activeConfig?.getOrNull(5).orEmpty()
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Driver Version Overlay", fontWeight = FontWeight.SemiBold, color = TextPrimary, fontSize = 13.sp)
+                            Text("Show patch target and runtime status", color = TextSecondary, fontSize = 11.sp)
+                        }
+                        Switch(
+                            checked = showDriverVersionOverlay,
+                            onCheckedChange = { showDriverVersionOverlay = it }
+                        )
+                    }
+                    if (showDriverVersionOverlay) {
                     Card(
                         shape = RoundedCornerShape(12.dp),
                         colors = CardDefaults.cardColors(containerColor = SurfaceVariantDark),
@@ -329,6 +343,11 @@ fun GameDetailSheet(
                                 text = "Patch target: ${activeDriver?.name ?: activeConfig?.getOrNull(3)?.takeIf { it.isNotBlank() } ?: "Unknown driver"}",
                                 fontSize = 12.sp,
                                 color = TextPrimary
+                            )
+                            Text(
+                                text = "Driver version: ${activeDriver?.version ?: "Unknown"} (package metadata; runtime not verified)",
+                                fontSize = 11.sp,
+                                color = TextSecondary
                             )
                             SimpleBadge(text = "Custom Vulkan: Disabled by Safety Lock", color = WarningOrange)
                             Spacer(modifier = Modifier.height(6.dp))
@@ -363,6 +382,7 @@ fun GameDetailSheet(
                                 Text("Inspect Live Pipeline Logs", fontSize = 13.sp, color = TextPrimary)
                             }
                         }
+                    }
                     }
 
                     Spacer(modifier = Modifier.height(16.dp))
