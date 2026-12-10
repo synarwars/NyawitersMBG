@@ -126,8 +126,8 @@ fun DiagnosticsScreen(
                         if (rootStatus.isRootAvailable) "Available (${rootStatus.providerName})" else "Not Detected / Not Granted"
                     )
                     if (rootStatus.isRootAvailable) {
-                        DiagRow("Active ro.gfx.driver.0", rootStatus.activeCarrierPkg.ifBlank { "Default" })
-                        DiagRow("Stock Driver Prop", rootStatus.stockDriverProp.ifBlank { "Default" })
+                        DiagRow("System Vulkan Property (read-only)", rootStatus.activeCarrierPkg.ifBlank { "Default" })
+                        DiagRow("Recorded Stock Property (read-only)", rootStatus.stockDriverProp.ifBlank { "Default" })
                     }
                     DiagRow(
                         "Shizuku Status",
