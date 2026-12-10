@@ -350,7 +350,7 @@ fun GameDetailSheet(
                     game.hasCustomDriver && isRootMode -> "Root Driver Unavailable (Safety Lock)"
                     game.hasCustomDriver -> "Update Custom Driver"
                     isRootMode -> "Root Driver Unavailable (Safety Lock)"
-                    else -> "Patch & Enable Custom Driver"
+                    else -> "Patch APK (Custom Vulkan Disabled)"
                 }
 
                 Button(
