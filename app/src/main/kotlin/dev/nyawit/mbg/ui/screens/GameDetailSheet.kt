@@ -392,14 +392,12 @@ fun GameDetailSheet(
 
                 // Action Buttons: Apply/Update & Restore
                 val patchCanBePrepared =
-                    !isRootMode &&
                     !game.isDenylisted &&
                     !game.hasCustomDriver &&
                     selectedDriver != null &&
                     Build.SUPPORTED_ABIS.any { it == "arm64-v8a" }
 
                 val buttonLabel = when {
-                    isRootMode -> "Patch Export Unavailable in Root Mode"
                     game.isDenylisted -> "Patch Blocked (Protected Game)"
                     game.hasCustomDriver -> "Already Patched — Restore First"
                     selectedDriver == null -> "Select a Driver"
