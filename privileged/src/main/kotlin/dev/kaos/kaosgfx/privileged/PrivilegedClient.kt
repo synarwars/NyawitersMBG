@@ -24,7 +24,7 @@ enum class ShizukuState {
 
 enum class OperatingMode(val label: String) {
     ROOT("Root (Zero APK Patch)"),
-    SHIZUKU("Shizuku (APK Patch)"),
+    SHIZUKU("Shizuku (Shell Access)"),
     UNAVAILABLE("Privilege Required")
 }
 
@@ -45,6 +45,25 @@ class PrivilegedClient(private val context: Context) {
     }
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    init {
+        // Keep Shizuku state live when its service starts, reconnects, or stops.
+        try {
+            Shizuku.addBinderReceivedListenerSticky {
+                checkStatus()
+            }
+            Shizuku.addBinderDeadListener {
+                _shizukuState.value = ShizukuState.UNAVAILABLE
+                recomputeOperatingMode()
+                privilegedService = null
+                connectionDeferred?.cancel()
+                connectionDeferred = null
+            }
+            checkStatus()
+        } catch (error: Exception) {
+            Log.w(TAG, "Shizuku binder listeners could not be registered yet", error)
+        }
+    }
 
     private val _shizukuState = MutableStateFlow(ShizukuState.UNAVAILABLE)
     val shizukuState: StateFlow<ShizukuState> = _shizukuState
@@ -109,6 +128,13 @@ class PrivilegedClient(private val context: Context) {
 
     fun isRootModeActive(): Boolean = _operatingMode.value == OperatingMode.ROOT
 
+    /**
+     * True whenever this app can execute root commands, including through a
+     * Shizuku shell service that has independently been granted su access.
+     * This is deliberately separate from the user's preferred UI mode.
+     */
+    fun hasRootExecutionAvailable(): Boolean = _rootStatus.value.isRootAvailable
+
     suspend fun refreshCapabilities(): OperatingMode = withContext(Dispatchers.IO) {
         checkStatus()
         val rStatus = rootDriverManager.detectRootStatus()
@@ -152,9 +178,16 @@ class PrivilegedClient(private val context: Context) {
     }
 
     suspend fun requestPermission(): Boolean = suspendCancellableCoroutine { continuation ->
-        if (checkStatus() == ShizukuState.READY) {
-            continuation.resume(true)
-            return@suspendCancellableCoroutine
+        when (checkStatus()) {
+            ShizukuState.READY -> {
+                continuation.resume(true)
+                return@suspendCancellableCoroutine
+            }
+            ShizukuState.UNAVAILABLE -> {
+                continuation.resume(false)
+                return@suspendCancellableCoroutine
+            }
+            ShizukuState.PERMISSION_REQUIRED -> Unit
         }
 
         val listener = object : Shizuku.OnRequestPermissionResultListener {
