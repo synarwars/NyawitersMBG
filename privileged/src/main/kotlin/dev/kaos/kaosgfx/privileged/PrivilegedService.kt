@@ -180,9 +180,19 @@ class PrivilegedService : IPrivilegedService.Stub() {
         return try {
             // Primary staging location: /data/local/tmp/nyawitersmbg/<packageName>
             // World-readable by any app process without requiring storage permissions
-            val stagingDir = File("/data/local/tmp/nyawitersmbg/$packageName")
-            if (!stagingDir.exists()) {
-                stagingDir.mkdirs()
+            require(packageName.matches(Regex("[A-Za-z0-9_.]+"))) {
+                "Invalid target package identifier."
+            }
+            require(configJson.toByteArray(Charsets.UTF_8).size <= 1024 * 1024) {
+                "Driver configuration exceeds the 1 MiB staging limit."
+            }
+            val stagingRoot = File("/data/local/tmp/nyawitersmbg")
+            val stagingDir = File(stagingRoot, packageName)
+            if (!stagingRoot.exists() && !stagingRoot.mkdirs()) {
+                throw IllegalStateException("Could not create driver staging root.")
+            }
+            if (!stagingDir.exists() && !stagingDir.mkdirs()) {
+                throw IllegalStateException("Could not create package driver staging directory.")
             }
 
             val configFile = File(stagingDir, "nyawitersmbg_driver_config.json")
