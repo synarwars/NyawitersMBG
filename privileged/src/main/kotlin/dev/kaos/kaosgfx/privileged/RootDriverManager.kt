@@ -269,10 +269,10 @@ class RootDriverManager(
             val sourcePath = extracted!!.absolutePath
             val script = """
                 set -eu
-                ROOT='§KAOS_ROOT_DIR'
-                STAGE='§stageDir'
-                ACTIVE='§activeDir'
-                BACKUP='§backupDir'
+                ROOT='$KAOS_ROOT_DIR'
+                STAGE='$stageDir'
+                ACTIVE='$activeDir'
+                BACKUP='$backupDir'
                 mkdir -p "§ROOT/staging" "§ROOT/backups/$packageName"
                 rm -rf "§STAGE"
                 mkdir -p "§STAGE"
@@ -294,7 +294,7 @@ class RootDriverManager(
                 test -s "§ACTIVE/driver.json"
                 am force-stop '$packageName' >/dev/null 2>&1 || true
                 echo "APPLIED:§ACTIVE/$driverName"
-            """.replace("§", "\${'$'}").trimIndent()
+            """.replace("§", 36.toChar().toString()).trimIndent()
             val applied = execRoot(script)
             if (!applied.isSuccess || !applied.stdout.contains("APPLIED:")) {
                 throw IllegalStateException("Root Zygisk driver staging failed: " + applied.combined)
@@ -344,7 +344,16 @@ class RootDriverManager(
     }
 
     private fun validateArm64Elf(file: File) {
-        val header = file.inputStream().use { it.readNBytes(64) }
+        val header = ByteArray(64)
+        file.inputStream().use { input ->
+            var offset = 0
+            while (offset < header.size) {
+                val count = input.read(header, offset, header.size - offset)
+                if (count < 0) break
+                offset += count
+            }
+            require(offset == header.size) { "ELF header is truncated." }
+        }
         require(header.size == 64 &&
             header[0] == 0x7f.toByte() && header[1] == 'E'.code.toByte() &&
             header[2] == 'L'.code.toByte() && header[3] == 'F'.code.toByte() &&
@@ -365,8 +374,8 @@ class RootDriverManager(
             val backups = "$KAOS_ROOT_DIR/backups/$packageName"
             val script = """
                 set -eu
-                ACTIVE='§active'
-                BACKUPS='§backups'
+                ACTIVE='$active'
+                BACKUPS='$backups'
                 if [ -d "§BACKUPS" ]; then
                     LATEST=§(ls -1d "§BACKUPS"/* 2>/dev/null | sort | tail -n 1 || true)
                 else
@@ -380,7 +389,7 @@ class RootDriverManager(
                     echo "REMOVED:§ACTIVE"
                 fi
                 am force-stop '$packageName' >/dev/null 2>&1 || true
-            """.replace("§", "\${'$'}").trimIndent()
+            """.replace("§", 36.toChar().toString()).trimIndent()
             val removed = execRoot(script)
             if (!removed.isSuccess) throw IllegalStateException("Root driver removal failed: " + removed.combined)
             Log.i(TAG, "Per-app Zygisk driver removed/restored for $packageName")
