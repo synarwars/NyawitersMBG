@@ -373,9 +373,9 @@ fun GameDetailSheet(
                 // Action Buttons: Apply/Update & Restore
                 val buttonLabel = when {
                     game.hasCustomDriver && isRootMode -> "Root Driver Unavailable (Safety Lock)"
-                    game.hasCustomDriver -> "Update APK Patch (Custom Vulkan Disabled)"
+                    game.hasCustomDriver -> "APK Patch Detected"
                     isRootMode -> "Root Driver Unavailable (Safety Lock)"
-                    else -> "Patch APK (Custom Vulkan Disabled)"
+                    else -> "Driver Apply Unavailable (Safety Lock)"
                 }
 
                 Button(
@@ -385,7 +385,7 @@ fun GameDetailSheet(
                             onPatchGame(game, drv)
                         }
                     },
-                    enabled = !isRootMode && selectedDriver != null && !game.isDenylisted,
+                    enabled = false,
                     colors = ButtonDefaults.buttonColors(containerColor = PrimaryNeon),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
@@ -400,13 +400,11 @@ fun GameDetailSheet(
                     )
                 }
 
-                if (isRootMode) {
-                    Text(
-                        "Root driver apply and removal are locked until safe backups and verified rollback are available.",
-                        color = TextSecondary,
-                        fontSize = 12.sp
-                    )
-                }
+                Text(
+                    "Driver activation and new APK patching are locked until isolated loading, complete backups and verified rollback are available. No system graphics files or target APKs will be changed.",
+                    color = WarningOrange,
+                    fontSize = 12.sp
+                )
 
                 if (game.hasCustomDriver && !isRootMode) {
                     Spacer(modifier = Modifier.height(10.dp))
