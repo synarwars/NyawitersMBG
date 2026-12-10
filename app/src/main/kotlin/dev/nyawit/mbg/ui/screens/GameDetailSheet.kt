@@ -283,7 +283,7 @@ fun GameDetailSheet(
                 }
             } else {
                 // Live Pipeline Status Card (if Patched or Root Active)
-                if (game.hasCustomDriver) {
+                if (game.hasCustomDriver && !isRootMode) {
                     val activeCarrier = activeConfig?.getOrNull(5).orEmpty()
                     Card(
                         shape = RoundedCornerShape(12.dp),
