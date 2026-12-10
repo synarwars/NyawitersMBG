@@ -44,10 +44,6 @@ public class TurnipAppComponentFactory extends AppComponentFactory {
     public static native void nativeClearCrashGuard(String pkgDataDir);
     public static native void nativeRefreshHooks();
 
-    private static boolean isCustomGraphicsInjectionDisabled() {
-        return true;
-    }
-
     private static synchronized void initNyawitersMBG(ApplicationInfo aInfo) {
         if (sInitialized) return;
         sInitialized = true;
@@ -57,15 +53,9 @@ public class TurnipAppComponentFactory extends AppComponentFactory {
             return;
         }
 
-        // Preserve the target application's original component factory before failing closed.
+        // Preserve the target application's original component factory before initializing
+        // the isolated Vulkan loader. The original factory is still chained for app startup.
         resolveOriginalFactory(aInfo);
-
-        // Fail closed before extracting or loading any custom graphics library.
-        // The original Android AppComponentFactory remains responsible for app startup.
-        if (isCustomGraphicsInjectionDisabled()) {
-            Log.w(TAG, "Custom graphics injection is disabled until a verified, isolated Vulkan loader is available.");
-            return;
-        }
 
         Log.i(TAG, "TurnipAppComponentFactory early init for: " + aInfo.packageName);
         Log.i(TAG, "  dataDir: " + aInfo.dataDir);
@@ -82,12 +72,8 @@ public class TurnipAppComponentFactory extends AppComponentFactory {
         // 3. Load bridge and dependencies
         loadNativeLibraries(hookLibDir);
 
-        try {
-            com.bytedance.android.bytehook.ByteHook.init();
-            Log.i(TAG, "ByteHook.init() succeeded in Java runtime");
-        } catch (Throwable t) {
-            Log.w(TAG, "ByteHook.init() in Java warning: " + t.getMessage());
-        }
+        // libadrenotools performs the process-local Vulkan loader redirection.
+        // Do not install broad ByteHook/ShadowHook interceptions here.
 
         // 4. Resolve driver directory & filename from config or defaults
         DriverConfig config = readDriverConfig(aInfo);
