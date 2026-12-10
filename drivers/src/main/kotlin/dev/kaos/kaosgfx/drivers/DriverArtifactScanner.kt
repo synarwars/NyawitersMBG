@@ -97,6 +97,21 @@ object DriverArtifactScanner {
             val ext = f.extension.lowercase().ifBlank { "<none>" }
             fileTypes[ext] = (fileTypes[ext] ?: 0) + 1
             when (ext) {
+                in setOf("zip", "apk", "adpkg") -> try {
+                    val nested = scanArchive(f)
+                    count += nested.scannedFiles
+                    allFiles += nested.files.map { "$relative!/$it" }
+                    jsonFiles += nested.jsonFiles.map { "$relative!/$it" }
+                    libraries += nested.nativeLibraries.map { "$relative!/$it" }
+                    elf += nested.elfObjects.map { it.copy(path = "$relative!/${it.path}") }
+                    fields.putAll(nested.metadataFields.mapKeys { "$relative!/${it.key}" })
+                    warnings += nested.warnings
+                    textFiles += nested.textFiles.map { "$relative!/$it" }
+                    textContents.putAll(nested.textContents.mapKeys { "$relative!/${it.key}" })
+                    nested.fileTypes.forEach { (type, amount) -> fileTypes[type] = (fileTypes[type] ?: 0) + amount }
+                } catch (t: Throwable) {
+                    warnings += "Cannot inspect nested archive $relative: ${t.message}"
+                }
                 "json" -> try {
                     jsonFiles += relative
                     fields.putAll(parseJsonFields(relative, readBounded(f, MAX_JSON_BYTES)))
