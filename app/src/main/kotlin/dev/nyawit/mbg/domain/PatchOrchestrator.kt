@@ -184,13 +184,6 @@ class PatchOrchestrator(
         driver: DriverMetadata,
         onProgress: (step: String, progress: Float) -> Unit
     ): Result<Unit> = withContext(Dispatchers.IO) {
-        if (!isCustomDriverRuntimeEnabled()) {
-            return@withContext Result.failure(
-                UnsupportedOperationException(
-                    "Driver patching is temporarily locked until a verified isolated Vulkan loader and rollback tests are available. No APK or system graphics files were changed."
-                )
-            )
-        }
         if (privilegedClient.isRootModeActive() && !game.isPatched) {
             return@withContext applyDriverRootMode(game, driver, onProgress)
         }
@@ -324,11 +317,34 @@ class PatchOrchestrator(
         driver: DriverMetadata,
         onProgress: (step: String, progress: Float) -> Unit
     ): Result<Unit> = withContext(Dispatchers.IO) {
-        Result.failure(
-            UnsupportedOperationException(
-                "Root driver apply is disabled until isolated carrier overlays, verified backups, and rollback are implemented."
-            )
-        )
+        if (!privilegedClient.isRootModeActive()) {
+            return@withContext Result.failure(IllegalStateException("Root/Zygisk mode is not active."))
+        }
+        if (game.isDenylisted) {
+            return@withContext Result.failure(SecurityException("Cannot patch ${game.appName}: ${game.denylistReason}"))
+        }
+        try {
+            onProgress("Preparing universal driver archive...", 0.12f)
+            val selected = ensureDriverDownloaded(driver, onProgress, 0.15f, 0.35f)
+                .getOrElse { return@withContext Result.failure(it) }
+            val archive = resolveLocalDriverZip(selected)
+                ?: return@withContext Result.failure(IllegalStateException("Selected driver archive is unavailable."))
+            val config = driverManager.buildConfigJson(game.packageName, selected, mode = "root")
+            onProgress("Staging per-app Vulkan driver for Zygisk...", 0.62f)
+            privilegedClient.rootDriverManager.applyRootDriver(
+                game.packageName,
+                archive,
+                selected.libraryName,
+                config
+            ).getOrElse { return@withContext Result.failure(it) }
+            onProgress("Refreshing target process for Zygisk driver loading...", 0.90f)
+            privilegedClient.forceStop(game.packageName).getOrElse { return@withContext Result.failure(it) }
+            onProgress("Per-app driver staged. Zygisk will load it on the next app start.", 1.0f)
+            Result.success(Unit)
+        } catch (error: Exception) {
+            Log.e(TAG, "Per-app Zygisk apply failed for ${game.packageName}", error)
+            Result.failure(error)
+        }
     }
 
     suspend fun unpatchGame(
@@ -416,8 +432,6 @@ class PatchOrchestrator(
         }
         res
     }
-
-    private fun isCustomDriverRuntimeEnabled(): Boolean = false
 
     private suspend fun ensureDriverDownloaded(
         driver: DriverMetadata,
