@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -375,10 +376,18 @@ class MainActivity : ComponentActivity() {
                             },
                             onImportZip = { uri ->
                                 lifecycleScope.launch {
-                                    val res = app.driverManager.importDriverFromUri(
+                                    val displayName = contentResolver.query(
                                         uri,
-                                        "custom_driver_${System.currentTimeMillis()}.zip"
-                                    )
+                                        arrayOf(OpenableColumns.DISPLAY_NAME),
+                                        null,
+                                        null,
+                                        null
+                                    )?.use { cursor ->
+                                        if (cursor.moveToFirst()) cursor.getString(0) else null
+                                    } ?: "driver.zip"
+                                    val safeName = java.io.File(displayName).name
+                                    val importName = "custom_${System.currentTimeMillis()}_$safeName"
+                                    val res = app.driverManager.importDriverFromUri(uri, importName)
 
                                     if (res.isSuccess) {
                                         Toast.makeText(
