@@ -451,16 +451,10 @@ class MainActivity : ComponentActivity() {
                                 selectedGamePackage = null
 
                                 lifecycleScope.launch {
-                                    patchProgressStep =
-                                        if (operatingMode == OperatingMode.ROOT) {
-                                            "Starting Root zero-patch driver workflow..."
-                                        } else {
-                                            "Starting APK patch workflow..."
-                                        }
-
+                                    patchProgressStep = "Preparing export-only APK patch..."
                                     patchProgressPercent = 0.05f
 
-                                    val res = orchestrator.patchAndInstallGame(
+                                    val res = orchestrator.preparePatchArtifact(
                                         targetGame,
                                         driver,
                                     ) { step, progress ->
@@ -471,22 +465,12 @@ class MainActivity : ComponentActivity() {
                                     patchProgressStep = null
 
                                     if (res.isSuccess) {
-                                        val msg =
-                                            if (operatingMode == OperatingMode.ROOT) {
-                                                "Root driver activation is disabled for safety; no system driver was changed."
-                                            } else {
-                                                "APK patch installed for ${targetGame.appName}; custom Vulkan loading remains disabled for safety."
-                                            }
-
+                                        val outputDir = res.getOrThrow()
                                         Toast.makeText(
                                             this@MainActivity,
-                                            msg,
+                                            "Verified patch artifact created: ${outputDir.absolutePath}. Original app was not changed.",
                                             Toast.LENGTH_LONG
                                         ).show()
-
-                                        app.privilegedClient.refreshCapabilities()
-                                        loadGames()
-                                        loadCatalog()
                                     } else {
                                         Toast.makeText(
                                             this@MainActivity,
