@@ -40,6 +40,35 @@ class DriverArtifactScannerTest {
         }
     }
 
+    @Test
+    fun indexesBundledNativeAndBuildSourceFiles() {
+        val archive = File.createTempFile("driver-source-inventory", ".zip")
+        try {
+            ZipOutputStream(archive.outputStream()).use { zip ->
+                val sources = mapOf(
+                    "src/driver.cpp" to "extern \"C\" void driver_entry() {}",
+                    "include/driver_api.h" to "#pragma once",
+                    "jni/CMakeLists.txt" to "add_library(driver SHARED driver.cpp)",
+                    "assets/driver.json" to """{"driver":{"name":"Universal"}}"""
+                )
+                sources.forEach { (name, content) ->
+                    zip.putNextEntry(ZipEntry(name))
+                    zip.write(content.toByteArray())
+                    zip.closeEntry()
+                }
+            }
+            val inventory = DriverArtifactScanner.scan(archive)
+            assertEquals(4, inventory.archiveEntries)
+            assertTrue(inventory.textFiles.contains("src/driver.cpp"))
+            assertTrue(inventory.textFiles.contains("include/driver_api.h"))
+            assertTrue(inventory.textFiles.contains("jni/CMakeLists.txt"))
+            assertTrue(inventory.textContents["src/driver.cpp"]?.contains("driver_entry") == true)
+            assertTrue(inventory.metadataFields.containsKey("assets/driver.json:driver.name"))
+        } finally {
+            archive.delete()
+        }
+    }
+
     private fun minimalArm64Elf(): ByteArray {
         val bytes = ByteArray(64)
         bytes[0] = 0x7f
