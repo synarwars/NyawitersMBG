@@ -54,6 +54,7 @@ object DriverArtifactScanner {
         "gradle", "cmake", "mk", "make", "sh", "bash", "py", "rs", "go", "js",
         "ts", "json5", "xml", "aidl", "proto", "glsl", "vert", "frag", "comp"
     )
+    private val ARCHIVE_EXTENSIONS = setOf("zip", "apk", "adpkg", "jar", "aar", "apks", "xapk", "obb")
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     fun scan(file: File): ArtifactInventory {
@@ -62,7 +63,7 @@ object DriverArtifactScanner {
         }
         return when {
             file.isDirectory -> scanDirectory(file)
-            file.extension.equals("zip", true) || file.extension.equals("apk", true) || file.extension.equals("adpkg", true) -> scanArchive(file)
+            file.extension.lowercase() in ARCHIVE_EXTENSIONS -> scanArchive(file)
             file.extension.equals("so", true) -> try {
                 val elf = inspectElf(file.name, readBounded(file, MAX_NATIVE_BYTES))
                 ArtifactInventory(
@@ -82,7 +83,19 @@ object DriverArtifactScanner {
             } catch (t: Throwable) {
                 ArtifactInventory(scannedFiles = 1, jsonFiles = listOf(file.name), warnings = listOf("Cannot inspect ${file.name}: ${t.message}"))
             }
-            else -> ArtifactInventory(scannedFiles = 1, warnings = listOf("Unsupported artifact container: ${file.name}"))
+            file.extension.lowercase() in TEXT_EXTENSIONS -> try {
+                val content = readBounded(file, MAX_TEXT_BYTES).toString(Charsets.UTF_8).take(8192)
+                ArtifactInventory(
+                    scannedFiles = 1,
+                    files = listOf(file.name),
+                    fileTypes = mapOf(file.extension.lowercase() to 1),
+                    textFiles = listOf(file.name),
+                    textContents = mapOf(file.name to content)
+                )
+            } catch (t: Throwable) {
+                ArtifactInventory(scannedFiles = 1, warnings = listOf("Cannot inspect ${file.name}: ${t.message}"))
+            }
+            else -> ArtifactInventory(scannedFiles = 1, files = listOf(file.name), warnings = listOf("Unsupported artifact type: ${file.name}"))
         }
     }
 
@@ -104,7 +117,7 @@ object DriverArtifactScanner {
             val ext = f.extension.lowercase().ifBlank { "<none>" }
             fileTypes[ext] = (fileTypes[ext] ?: 0) + 1
             when (ext) {
-                in setOf("zip", "apk", "adpkg") -> try {
+                in ARCHIVE_EXTENSIONS -> try {
                     val nested = scanArchive(f)
                     count += nested.scannedFiles
                     allFiles += nested.files.map { "$relative!/$it" }
