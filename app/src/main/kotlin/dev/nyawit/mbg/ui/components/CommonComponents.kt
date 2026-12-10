@@ -282,7 +282,11 @@ fun GpuSupportBadges(
     val universalGpu = remember(detectedGpu.rawRenderer, detectedGpu.socModel) {
         UniversalGpuDetector.detect(detectedGpu.rawRenderer, socModel = detectedGpu.socModel)
     }
-    val compat = driver.gpuSupport.isCompatibleWith(universalGpu)
+    val compat = if (driver.artifactInventory.detectedAbis.isNotEmpty()) {
+        driver.gpuSupport.isCompatibleWith(universalGpu, driver.artifactInventory, Build.SUPPORTED_ABIS.toList())
+    } else {
+        driver.gpuSupport.isCompatibleWith(universalGpu)
+    }
     Row(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
