@@ -270,6 +270,13 @@ class DriverCatalogRepository(private val context: Context) {
                     .firstOrNull { it.key.substringAfterLast(':').substringAfterLast('.').equals("libraryName", true) }
                     ?.value?.trim()
                 if (!discoveredLibrary.isNullOrBlank()) driver.libraryName = discoveredLibrary
+                driver.gpuSupport = GpuSupportParser.parse(
+                    assetName = driver.fileName,
+                    releaseName = driver.name,
+                    tagName = driver.version,
+                    bodyText = driver.description + " " + driver.artifactInventory.metadataFields.values.joinToString(" ") + " " + driver.artifactInventory.textContents.values.joinToString(" "),
+                    sourceRepo = driver.sourceRepo
+                )
             } else {
                 driver.isInstalled = false
                 driver.localPath = null
@@ -311,7 +318,7 @@ class DriverCatalogRepository(private val context: Context) {
                 assetName = file.name,
                 releaseName = metaName,
                 tagName = metaVersion,
-                bodyText = metaDesc + " " + inventory.metadataFields.values.joinToString(" ")
+                bodyText = metaDesc + " " + inventory.metadataFields.values.joinToString(" ") + " " + inventory.textContents.values.joinToString(" ")
             )
             val driverType = GpuSupportParser.inferDriverType(
                 assetName = file.name,
