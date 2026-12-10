@@ -15,7 +15,7 @@ data class DriverMetadata(
     var libraryName: String = "libvulkan_freedreno.so",
     val sourceRepo: String = "",
     val releaseDate: String = "",
-    val gpuSupport: GpuSupport = GpuSupport(),
+    var gpuSupport: GpuSupport = GpuSupport(),
     val driverType: DriverType = DriverType.TURNIP,
     var isInstalled: Boolean = false,
     var localPath: String? = null,
