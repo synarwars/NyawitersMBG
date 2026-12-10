@@ -57,9 +57,8 @@ class PatchOrchestrator(
             if (game.isDenylisted) {
                 throw SecurityException("Cannot prepare a patch for ${game.appName}: ${game.denylistReason}")
             }
-            if (game.isRootActive) {
-                throw UnsupportedOperationException("Root-mode patch preparation is disabled. Switch to the non-root workflow.")
-            }
+            // Export-only preparation is safe in Root Mode: it writes a separate artifact
+            // and does not install it or modify root/system graphics state.
             if (game.isPatched) {
                 throw IllegalStateException("This package is already patched. Restore the stock package before preparing another patch.")
             }
