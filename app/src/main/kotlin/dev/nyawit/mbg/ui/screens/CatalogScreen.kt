@@ -12,6 +12,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Refresh
@@ -267,6 +269,8 @@ fun DriverCatalogCard(
     onDownload: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var showInventory by remember(driver.id) { mutableStateOf(false) }
+
     Card(
         shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = SurfaceDark),
@@ -328,6 +332,33 @@ fun DriverCatalogCard(
             Spacer(modifier = Modifier.height(8.dp))
             GpuSupportBadges(driver = driver, detectedGpu = detectedGpu)
 
+            val inventory = driver.artifactInventory
+            TextButton(
+                onClick = { showInventory = !showInventory },
+                contentPadding = PaddingValues(horizontal = 0.dp, vertical = 2.dp)
+            ) {
+                Icon(
+                    imageVector = if (showInventory) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = null,
+                    tint = PrimaryNeon
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = if (showInventory) {
+                        "Hide File Inspection (${inventory.scannedFiles} files)"
+                    } else {
+                        "Inspect Files (${inventory.scannedFiles} files • ${inventory.elfObjects.size} ELF)"
+                    },
+                    color = PrimaryNeon,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+
+            if (showInventory) {
+                DriverArtifactInspection(driver = driver)
+            }
+
             if (driver.description.isNotBlank()) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
@@ -337,6 +368,97 @@ fun DriverCatalogCard(
                     maxLines = 2
                 )
             }
+        }
+    }
+}
+
+
+@Composable
+private fun DriverArtifactInspection(driver: DriverMetadata) {
+    val inventory = driver.artifactInventory
+    val elfByPath = inventory.elfObjects.associateBy { it.path }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp)
+            .background(SurfaceVariantDark, RoundedCornerShape(10.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text("PACKAGE INSPECTION", color = PrimaryNeon, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+        Text(
+            text = "${inventory.scannedFiles} files • ${inventory.archiveEntries} archive entries • ${inventory.jsonFiles.size} JSON • ${inventory.nativeLibraries.size} native libraries",
+            color = TextSecondary,
+            fontSize = 11.sp
+        )
+
+        if (inventory.fileTypes.isNotEmpty()) {
+            Text(
+                text = inventory.fileTypes.entries.sortedBy { it.key }
+                    .joinToString("  •  ") { "${it.key}: ${it.value}" },
+                color = TextSecondary,
+                fontSize = 10.sp
+            )
+        }
+
+        if (inventory.files.isEmpty()) {
+            Text(
+                text = "No file inventory is available for this driver yet. Import or download the archive to inspect its contents.",
+                color = TextSecondary,
+                fontSize = 11.sp
+            )
+        } else {
+            inventory.files.forEach { path ->
+                val extension = path.substringAfterLast('.', "").lowercase()
+                val elf = elfByPath[path]
+                val description = when {
+                    elf != null -> "ELF ${elf.bitness}-bit native library • ABI ${elf.abi} • machine ${elf.machine}"
+                    extension == "so" -> "Native shared library; ELF details unavailable or file is not a valid ELF object."
+                    extension == "json" -> "Structured metadata used to describe driver identity, version, GPU or ABI support."
+                    extension in setOf("txt", "md", "ini", "properties", "xml", "yaml", "yml", "toml", "cfg") ->
+                        "Text configuration or documentation; inspected as metadata when within the safe read limit."
+                    extension in setOf("zip", "apk", "adpkg") -> "Nested driver or Android package archive; listed as a package entry."
+                    else -> "Package resource or supporting file; inventoried by path and file type."
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(SurfaceDark, RoundedCornerShape(7.dp))
+                        .padding(9.dp)
+                ) {
+                    Text(path, color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Text(description, color = TextSecondary, fontSize = 10.sp)
+                    if (elf != null) {
+                        Text(
+                            text = "SONAME: ${elf.soname ?: "not declared"} • Needed: ${elf.neededLibraries.ifEmpty { listOf("none declared") }.joinToString()}",
+                            color = PrimaryNeon,
+                            fontSize = 10.sp
+                        )
+                    }
+                    inventory.textContents[path]?.takeIf { it.isNotBlank() }?.let { excerpt ->
+                        Text(excerpt.take(500), color = TextSecondary, fontSize = 10.sp, maxLines = 6)
+                    }
+                }
+            }
+        }
+
+        if (inventory.metadataFields.isNotEmpty()) {
+            Text("METADATA FIELDS", color = PrimaryNeon, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+            inventory.metadataFields.entries.forEach { (key, value) ->
+                Text("$key: $value", color = TextSecondary, fontSize = 10.sp)
+            }
+        }
+
+        if (inventory.dependencies.isNotEmpty()) {
+            Text("DEPENDENCY MAP", color = PrimaryNeon, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+            inventory.dependencies.forEach { dependency ->
+                Text(dependency, color = TextSecondary, fontSize = 10.sp)
+            }
+        }
+
+        inventory.warnings.forEach { warning ->
+            Text("Warning: $warning", color = WarningOrange, fontSize = 10.sp)
         }
     }
 }
