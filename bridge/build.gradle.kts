@@ -90,3 +90,34 @@ tasks.register("packageNativeLibsToPatcherResources") {
         }
     }
 }
+
+
+tasks.register("packageZygiskModule") {
+    dependsOn("mergeReleaseNativeLibs", "stripReleaseDebugSymbols")
+    val stripped = layout.buildDirectory.dir("intermediates/stripped_native_libs/release/stripReleaseDebugSymbols/out/lib/arm64-v8a")
+    val moduleDir = file("${project.rootDir}/zygisk/module")
+    val outputZip = layout.buildDirectory.file("outputs/zygisk/nyawitersmbg-zygisk-payload.zip")
+    doLast {
+        val source = stripped.get().asFile
+        val binary = File(source, "libnyawitersmbg_zygisk.so")
+        if (!binary.isFile || binary.length() == 0L) {
+            throw GradleException("Zygisk native module missing: ${binary.absolutePath}")
+        }
+        val stage = layout.buildDirectory.dir("tmp/zygisk-module").get().asFile
+        delete(stage)
+        stage.mkdirs()
+        copy { from(moduleDir); into(stage) }
+        val zygiskDir = File(stage, "zygisk")
+        zygiskDir.mkdirs()
+        binary.copyTo(File(zygiskDir, "arm64-v8a.so"), overwrite = true)
+        val destination = outputZip.get().asFile
+        destination.parentFile.mkdirs()
+        ant.withGroovyBuilder {
+            "zip"("destfile" to destination, "basedir" to stage)
+        }
+        if (!destination.isFile || destination.length() == 0L) {
+            throw GradleException("Zygisk payload ZIP was not created")
+        }
+        logger.lifecycle("Created Zygisk payload: ${destination.absolutePath} (${destination.length()} bytes)")
+    }
+}

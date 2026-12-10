@@ -63,6 +63,15 @@ jobs:
           test -f "$LIB_DIR/lib/linkernsbypass/CMakeLists.txt"
           echo "libadrenotools siap."
 
+      - name: Build Zygisk module payload
+        run: ./gradlew --no-daemon :bridge:packageZygiskModule
+
+      - name: Upload Zygisk module payload
+        uses: actions/upload-artifact@v4
+        with:
+          name: NyawitersMBG-zygisk-payload-arm64
+          path: bridge/build/outputs/zygisk/nyawitersmbg-zygisk-payload.zip
+
       - name: Verify build configuration
         shell: bash
         run: |
