@@ -110,6 +110,13 @@ tasks.register("packageZygiskModule") {
         val zygiskDir = File(stage, "zygisk")
         zygiskDir.mkdirs()
         binary.copyTo(File(zygiskDir, "arm64-v8a.so"), overwrite = true)
+        val hookDir = File(zygiskDir, "lib")
+        hookDir.mkdirs()
+        listOf("libhook_impl.so", "libfile_redirect_hook.so", "libmain_hook.so", "libgsl_alloc_hook.so").forEach { name ->
+            val hook = File(source, name)
+            if (!hook.isFile || hook.length() == 0L) throw GradleException("Required Zygisk hook library missing: ${hook.absolutePath}")
+            hook.copyTo(File(hookDir, name), overwrite = true)
+        }
         val destination = outputZip.get().asFile
         destination.parentFile.mkdirs()
         ant.withGroovyBuilder {

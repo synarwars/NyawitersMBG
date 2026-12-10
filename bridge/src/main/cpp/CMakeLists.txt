@@ -43,4 +43,5 @@ target_include_directories(nyawitersmbg_zygisk PRIVATE
 )
 target_compile_options(nyawitersmbg_zygisk PRIVATE -fvisibility=hidden)
 target_link_options(nyawitersmbg_zygisk PRIVATE "-Wl,-z,max-page-size=16384")
-target_link_libraries(nyawitersmbg_zygisk PRIVATE android log)
+target_include_directories(nyawitersmbg_zygisk PRIVATE "${ADRENOTOOLS_DIR}/include")
+target_link_libraries(nyawitersmbg_zygisk PRIVATE adrenotools android log dl)
