@@ -11,6 +11,7 @@ import dev.nyawit.mbg.privileged.PrivilegedClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.zip.ZipFile
 
 class PatchOrchestrator(
     private val context: Context,
@@ -39,6 +40,138 @@ class PatchOrchestrator(
             return File(extCache, "patch_work").apply { mkdirs() }
         }
         return File("/sdcard/Download/NyawitersMBG").apply { mkdirs() }
+    }
+
+    /**
+     * Builds a signed patch artifact for inspection/testing without installing it.
+     * The installed target APK, app data, system drivers and graphics settings are never modified.
+     */
+    suspend fun preparePatchArtifact(
+        game: GameApp,
+        driver: DriverMetadata,
+        onProgress: (step: String, progress: Float) -> Unit
+    ): Result<File> = withContext(Dispatchers.IO) {
+        var stagingDir: File? = null
+        try {
+            if (game.isDenylisted) {
+                throw SecurityException("Cannot prepare a patch for ${game.appName}: ${game.denylistReason}")
+            }
+            if (game.isRootActive) {
+                throw UnsupportedOperationException("Root-mode patch preparation is disabled. Switch to the non-root workflow.")
+            }
+            if (game.isPatched) {
+                throw IllegalStateException("This package is already patched. Restore the stock package before preparing another patch.")
+            }
+            if (Build.SUPPORTED_ABIS.none { it == "arm64-v8a" }) {
+                throw UnsupportedOperationException("The current patch payload contains arm64-v8a native libraries only. This device ABI is not supported by this patch build.")
+            }
+            require(game.packageName.matches(Regex("[A-Za-z0-9_.]+"))) {
+                "Invalid target package identifier."
+            }
+
+            val baseApk = File(game.baseApkPath)
+            require(baseApk.isFile && baseApk.length() > 0L) {
+                "Installed base APK is missing or empty."
+            }
+            fun validateApkArchive(file: File, label: String) {
+                require(file.isFile && file.length() > 0L) { "$label is missing or empty." }
+                ZipFile(file).use { zip ->
+                    require(zip.getEntry("AndroidManifest.xml") != null) {
+                        "$label does not contain AndroidManifest.xml."
+                    }
+                }
+            }
+
+            onProgress("Validating target APK and device ABI...", 0.05f)
+            validateApkArchive(baseApk, "Base APK")
+            game.splitApkPaths.forEachIndexed { index, path ->
+                validateApkArchive(File(path), "Split APK ${index + 1}")
+            }
+
+            val outputRoot = File(getWorkDir(), "prepared-patches")
+            if ((!outputRoot.exists() && !outputRoot.mkdirs()) || !outputRoot.isDirectory || !outputRoot.canWrite()) {
+                throw IllegalStateException("Patch output directory is not writable: ${outputRoot.absolutePath}")
+            }
+            val stamp = System.currentTimeMillis()
+            val staging = File(outputRoot, ".${game.packageName}-$stamp.tmp")
+            val completed = File(outputRoot, "${game.packageName}-$stamp")
+            if (staging.exists()) staging.deleteRecursively()
+            if (completed.exists()) throw IllegalStateException("Patch output already exists. Please retry.")
+            if (!staging.mkdirs()) throw IllegalStateException("Could not create temporary patch workspace.")
+            stagingDir = staging
+
+            val credentials = signingKeyManager.credentialsForPackage(game.packageName)
+            val patchedBase = File(staging, "${game.packageName}-patched.apk")
+            onProgress("Building patched base APK (export only)...", 0.20f)
+            val summary = patcherEngine.patchBaseApk(baseApk, patchedBase, credentials)
+            require(summary.originalPackageName == game.packageName) {
+                "Package identity mismatch: expected ${game.packageName}, found ${summary.originalPackageName ?: "unknown"}."
+            }
+
+            onProgress("Verifying patched APK signature and contents...", 0.60f)
+            val baseErrors = patcherEngine.verifySignedApk(patchedBase)
+            require(baseErrors.isEmpty()) {
+                "Patched base APK failed signature verification: ${baseErrors.joinToString("; ")}"
+            }
+            ZipFile(patchedBase).use { zip ->
+                require(zip.getEntry("AndroidManifest.xml") != null) { "Patched APK is missing AndroidManifest.xml." }
+                require(zip.getEntry(summary.injectedDexName) != null) { "Patched APK is missing injected bootstrap DEX." }
+                summary.injectedLibs.forEach { library ->
+                    require(zip.getEntry("lib/arm64-v8a/$library") != null) {
+                        "Patched APK is missing native payload $library."
+                    }
+                }
+            }
+
+            val splitOutputDir = File(staging, "splits")
+            if (game.splitApkPaths.isNotEmpty() && !splitOutputDir.mkdirs()) {
+                throw IllegalStateException("Could not create split APK output directory.")
+            }
+            game.splitApkPaths.forEachIndexed { index, splitPath ->
+                val source = File(splitPath)
+                val output = File(splitOutputDir, source.name)
+                val progress = 0.68f + 0.20f * ((index + 1f) / game.splitApkPaths.size)
+                onProgress("Re-signing split APK ${index + 1}/${game.splitApkPaths.size}...", progress)
+                patcherEngine.reSignSplitApk(source, output, credentials)
+                val errors = patcherEngine.verifySignedApk(output)
+                require(errors.isEmpty()) {
+                    "Split APK ${source.name} failed signature verification: ${errors.joinToString("; ")}"
+                }
+            }
+
+            File(staging, "patch-report.txt").writeText(
+                buildString {
+                    appendLine("NyawitersMBG Patch Artifact")
+                    appendLine("Target package: ${game.packageName}")
+                    appendLine("Target version: ${game.versionName}")
+                    appendLine("Selected driver: ${driver.name} (${driver.version})")
+                    appendLine("Driver ID: ${driver.id}")
+                    appendLine("Injected DEX: ${summary.injectedDexName}")
+                    appendLine("Injected native libraries: ${summary.injectedLibs.joinToString()}")
+                    appendLine("Device ABI: arm64-v8a")
+                    appendLine()
+                    appendLine("MODE: EXPORT ONLY")
+                    appendLine("The target application was NOT installed or modified.")
+                    appendLine("No app data, system graphics settings, native GLES/Vulkan drivers, or HWUI settings were changed.")
+                    appendLine("Custom Vulkan runtime loading remains disabled by the safety lock.")
+                    appendLine("The selected driver is recorded as metadata only; this artifact does not activate it.")
+                    appendLine("The generated APK uses the NyawitersMBG signing identity and may not update the original signed package.")
+                    appendLine("Do not install this artifact over the original app unless you understand the package-signature and data-migration implications.")
+                }
+            )
+
+            onProgress("Finalizing verified patch artifact...", 0.98f)
+            if (!staging.renameTo(completed)) {
+                throw IllegalStateException("Could not finalize patch output directory.")
+            }
+            stagingDir = null
+            onProgress("Patch artifact created and verified. Original app left untouched.", 1.0f)
+            Result.success(completed)
+        } catch (error: Exception) {
+            stagingDir?.let { runCatching { it.deleteRecursively() } }
+            Log.e(TAG, "Patch artifact preparation failed for ${game.packageName}", error)
+            Result.failure(error)
+        }
     }
 
     suspend fun patchAndInstallGame(
