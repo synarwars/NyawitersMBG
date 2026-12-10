@@ -318,14 +318,27 @@ class MainActivity : ComponentActivity() {
                             },
                             onRequestShizuku = {
                                 lifecycleScope.launch {
-                                    val granted = app.privilegedClient.requestPermission()
-                                    app.privilegedClient.refreshCapabilities()
-                                    if (!granted) {
-                                        Toast.makeText(
-                                            this@MainActivity,
-                                            "Shizuku service is unavailable or permission was not granted. Start Shizuku and authorize NyawitersMBG, then refresh.",
-                                            Toast.LENGTH_LONG
-                                        ).show()
+                                    if (app.privilegedClient.checkStatus() == dev.nyawit.mbg.privileged.ShizukuState.UNAVAILABLE) {
+                                        val shizukuIntent = packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
+                                        if (shizukuIntent != null) {
+                                            startActivity(shizukuIntent)
+                                        } else {
+                                            Toast.makeText(
+                                                this@MainActivity,
+                                                "Install and start Shizuku, then return here and grant NyawitersMBG permission.",
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                        }
+                                    } else {
+                                        val granted = app.privilegedClient.requestPermission()
+                                        app.privilegedClient.refreshCapabilities()
+                                        if (!granted) {
+                                            Toast.makeText(
+                                                this@MainActivity,
+                                                "Shizuku permission was not granted. Authorize NyawitersMBG in Shizuku and refresh.",
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                        }
                                     }
                                 }
                             },
