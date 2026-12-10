@@ -391,21 +391,30 @@ fun GameDetailSheet(
                 Spacer(modifier = Modifier.height(14.dp))
 
                 // Action Buttons: Apply/Update & Restore
+                val patchCanBePrepared =
+                    !isRootMode &&
+                    !game.isDenylisted &&
+                    !game.hasCustomDriver &&
+                    selectedDriver != null &&
+                    Build.SUPPORTED_ABIS.any { it == "arm64-v8a" }
+
                 val buttonLabel = when {
-                    game.hasCustomDriver && isRootMode -> "Root Driver Unavailable (Safety Lock)"
-                    game.hasCustomDriver -> "APK Patch Detected"
-                    isRootMode -> "Root Driver Unavailable (Safety Lock)"
-                    else -> "Driver Apply Unavailable (Safety Lock)"
+                    isRootMode -> "Patch Export Unavailable in Root Mode"
+                    game.isDenylisted -> "Patch Blocked (Protected Game)"
+                    game.hasCustomDriver -> "Already Patched — Restore First"
+                    selectedDriver == null -> "Select a Driver"
+                    Build.SUPPORTED_ABIS.none { it == "arm64-v8a" } -> "Patch Payload Not Available for This ABI"
+                    else -> "Prepare Patch APK (Export Only)"
                 }
 
                 Button(
                     onClick = {
                         val drv = selectedDriver
-                        if (drv != null) {
+                        if (drv != null && patchCanBePrepared) {
                             onPatchGame(game, drv)
                         }
                     },
-                    enabled = false,
+                    enabled = patchCanBePrepared,
                     colors = ButtonDefaults.buttonColors(containerColor = PrimaryNeon),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
@@ -421,7 +430,7 @@ fun GameDetailSheet(
                 }
 
                 Text(
-                    "Driver activation and new APK patching are locked until isolated loading, complete backups and verified rollback are available. No system graphics files or target APKs will be changed.",
+                    "Creates a signed patch artifact for testing only. It does not install or modify the target app. The selected driver is recorded as metadata only; custom Vulkan loading remains disabled.",
                     color = WarningOrange,
                     fontSize = 12.sp
                 )
