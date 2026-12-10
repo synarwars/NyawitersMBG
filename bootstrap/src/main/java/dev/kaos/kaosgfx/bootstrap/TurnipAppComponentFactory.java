@@ -44,6 +44,10 @@ public class TurnipAppComponentFactory extends AppComponentFactory {
     public static native void nativeClearCrashGuard(String pkgDataDir);
     public static native void nativeRefreshHooks();
 
+    private static boolean isCustomGraphicsInjectionDisabled() {
+        return true;
+    }
+
     private static synchronized void initNyawitersMBG(ApplicationInfo aInfo) {
         if (sInitialized) return;
         sInitialized = true;
@@ -58,8 +62,10 @@ public class TurnipAppComponentFactory extends AppComponentFactory {
 
         // Fail closed before extracting or loading any custom graphics library.
         // The original Android AppComponentFactory remains responsible for app startup.
-        Log.w(TAG, "Custom graphics injection is disabled until a verified, isolated Vulkan loader is available.");
-        return;
+        if (isCustomGraphicsInjectionDisabled()) {
+            Log.w(TAG, "Custom graphics injection is disabled until a verified, isolated Vulkan loader is available.");
+            return;
+        }
 
         Log.i(TAG, "TurnipAppComponentFactory early init for: " + aInfo.packageName);
         Log.i(TAG, "  dataDir: " + aInfo.dataDir);
