@@ -298,7 +298,7 @@ fun GameDetailSheet(
                                 Icon(Icons.Default.CheckCircle, contentDescription = null, tint = PrimaryNeon, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = if (game.isRootActive) "Root Zero-Patch Pipeline Active" else "Custom Driver Pipeline Active",
+                                    text = "APK Patch Detected — Driver Runtime Unverified",
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 14.sp,
                                     color = PrimaryNeon
@@ -314,9 +314,9 @@ fun GameDetailSheet(
                             Spacer(modifier = Modifier.height(10.dp))
                             Text(
                                 text = if (game.isRootActive) {
-                                    "Bootstrap: GraphicsEnvironment Carrier (${activeCarrier.ifBlank { "ro.gfx.driver.0" }})\nEngine: Native Linker Namespace Unload + Custom Vulkan HAL (Zero APK Patch)"
+                                    "Legacy root opt-in detected; system driver activation is locked and unverified."
                                 } else {
-                                    "Bootstrap: TurnipAppComponentFactory (Injected)\nEngine: libadrenotools + In-process PLT Interceptor"
+                                    "Bootstrap metadata detected. Custom Vulkan loading and native hooks are disabled for safety; native GLES, Vulkan and HWUI remain unchanged."
                                 },
                                 fontSize = 12.sp,
                                 color = TextSecondary,
