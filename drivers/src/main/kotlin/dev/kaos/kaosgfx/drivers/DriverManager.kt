@@ -117,7 +117,6 @@ class DriverManager(private val context: Context) {
             driverDir = if (mode == "root") "/data/adb/nyawitersmbg/drivers/$targetPackage" else "/data/user/0/$targetPackage/files/turnip/${driver.id}",
             driverName = resolvedLibName,
             hookLibDir = "",
-            enableAngle = false,
             driverId = driver.id,
             driverTitle = driver.name,
             mode = mode,
