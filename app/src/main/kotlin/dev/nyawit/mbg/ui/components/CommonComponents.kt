@@ -22,6 +22,7 @@ import androidx.compose.ui.window.Dialog
 import dev.nyawit.mbg.drivers.AdrenoGpu
 import dev.nyawit.mbg.drivers.CompatibilityStatus
 import dev.nyawit.mbg.drivers.DriverMetadata
+import dev.nyawit.mbg.drivers.UniversalGpuDetector
 import dev.nyawit.mbg.drivers.DriverType
 import dev.nyawit.mbg.privileged.ModePreference
 import dev.nyawit.mbg.privileged.OperatingMode
@@ -277,7 +278,10 @@ fun GpuSupportBadges(
     detectedGpu: AdrenoGpu,
     modifier: Modifier = Modifier
 ) {
-    val compat = driver.gpuSupport.isCompatibleWith(detectedGpu)
+    val universalGpu = remember(detectedGpu.rawRenderer, detectedGpu.socModel) {
+        UniversalGpuDetector.detect(detectedGpu.rawRenderer, socModel = detectedGpu.socModel)
+    }
+    val compat = driver.gpuSupport.isCompatibleWith(universalGpu)
     Row(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -299,7 +303,7 @@ fun GpuSupportBadges(
             SimpleBadge(text = label, color = badgeColor)
         }
         if (compat == CompatibilityStatus.INCOMPATIBLE) {
-            SimpleBadge(text = "Incompatible with ${detectedGpu.gen.label}", color = ErrorRed)
+            SimpleBadge(text = "GPU Incompatible", color = ErrorRed)
         }
     }
 }
@@ -312,8 +316,8 @@ fun StatusBadge(
     modifier: Modifier = Modifier
 ) {
     val (label, bg, fg) = when {
-        isRootActive -> Triple("Root Driver Active (Zero Patch)", PrimaryNeon.copy(alpha = 0.2f), PrimaryNeon)
-        isPatched -> Triple("Custom Driver Active (Patched)", PrimaryBlue.copy(alpha = 0.2f), PrimaryBlue)
+        isRootActive -> Triple("Legacy Root Opt-In (Unverified)", WarningOrange.copy(alpha = 0.2f), WarningOrange)
+        isPatched -> Triple("APK Patched — Runtime Unverified", PrimaryBlue.copy(alpha = 0.2f), PrimaryBlue)
         isDenylisted -> Triple("Anti-Cheat Protected", ErrorRed.copy(alpha = 0.2f), ErrorRed)
         else -> Triple("Stock Driver", SurfaceVariantDark, TextSecondary)
     }
