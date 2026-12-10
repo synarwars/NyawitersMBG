@@ -32,7 +32,7 @@ object DriverStorage {
             // 1. Migrate any driver archives previously stored in app-private files/drivers
             val internalLegacy = File(context.filesDir, "drivers")
             if (internalLegacy.exists() && internalLegacy.isDirectory) {
-                internalLegacy.listFiles { _, name -> name.endsWith(".zip") }?.forEach { src ->
+                internalLegacy.listFiles { _, name -> listOf(".zip", ".adpkg", ".apk").any { name.endsWith(it, ignoreCase = true) } }?.forEach { src ->
                     val dest = File(targetDir, src.name)
                     if (!dest.exists()) {
                         src.copyTo(dest, overwrite = true)
