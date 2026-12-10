@@ -48,7 +48,12 @@ object DriverArtifactScanner {
     private const val MAX_NATIVE_BYTES = 64 * 1024 * 1024
     private const val MAX_JSON_BYTES = 1024 * 1024
     private const val MAX_TEXT_BYTES = 64 * 1024
-    private val TEXT_EXTENSIONS = setOf("txt", "md", "ini", "properties", "xml", "yaml", "yml", "toml", "cfg")
+    private val TEXT_EXTENSIONS = setOf(
+        "txt", "md", "ini", "properties", "xml", "yaml", "yml", "toml", "cfg",
+        "c", "cc", "cpp", "cxx", "h", "hh", "hpp", "hxx", "java", "kt", "kts",
+        "gradle", "cmake", "mk", "make", "sh", "bash", "py", "rs", "go", "js",
+        "ts", "json5", "xml", "aidl", "proto", "glsl", "vert", "frag", "comp"
+    )
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     fun scan(file: File): ArtifactInventory {
