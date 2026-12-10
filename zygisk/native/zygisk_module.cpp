@@ -4,6 +4,8 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/socket.h>
+#include <sys/types.h>
+#include <link.h>
 #include <unistd.h>
 #include <cerrno>
 #include <cstdint>
@@ -154,7 +156,7 @@ void companion_handler(int client) {
 }
 class NyawitersMBGModule final : public zygisk::ModuleBase {
 public:
-    void onLoad(zygisk::Api *api, JNIEnv *) override { api_ = api; }
+    void onLoad(zygisk::Api *api, JNIEnv *env) override { api_ = api; env_ = env; }
     void preAppSpecialize(zygisk::AppSpecializeArgs *args) override {
         if (!args || !args->nice_name) return;
         const char *raw = env_->GetStringUTFChars(args->nice_name, nullptr);
