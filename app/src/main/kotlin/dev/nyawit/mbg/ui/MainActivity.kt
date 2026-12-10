@@ -69,11 +69,9 @@ class MainActivity : ComponentActivity() {
     private val orchestrator by lazy {
         PatchOrchestrator(
             this,
-            app.patcherEngine,
             app.privilegedClient,
             app.driverManager,
-            app.driverDownloader,
-            app.signingKeyManager
+            app.driverDownloader
         )
     }
 
