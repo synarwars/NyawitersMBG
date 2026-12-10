@@ -184,9 +184,15 @@ class PatchOrchestrator(
         driver: DriverMetadata,
         onProgress: (step: String, progress: Float) -> Unit
     ): Result<Unit> = withContext(Dispatchers.IO) {
-        if (privilegedClient.isRootModeActive() && !game.isPatched) {
+        if (privilegedClient.isRootModeActive()) {
+            if (game.isPatched) {
+                return@withContext Result.failure(IllegalStateException("Restore the previously APK-patched package before switching it to the zero-APK Zygisk path."))
+            }
             return@withContext applyDriverRootMode(game, driver, onProgress)
         }
+        return@withContext Result.failure(
+            UnsupportedOperationException("Direct per-app Vulkan injection requires Root/Zygisk. Shizuku remains available for diagnostics and package management, but cannot inject into another app process without root.")
+        )
 
         if (game.isDenylisted) {
             return@withContext Result.failure(
