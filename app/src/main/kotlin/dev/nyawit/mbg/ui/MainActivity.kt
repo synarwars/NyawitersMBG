@@ -19,7 +19,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.SportsEsports
-import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -48,7 +47,6 @@ import dev.nyawit.mbg.ui.screens.CatalogScreen
 import dev.nyawit.mbg.ui.screens.DiagnosticsScreen
 import dev.nyawit.mbg.ui.screens.GameDetailSheet
 import dev.nyawit.mbg.ui.screens.GamesScreen
-import dev.nyawit.mbg.ui.screens.SigningScreen
 import dev.nyawit.mbg.ui.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -61,8 +59,7 @@ enum class Screen(
 ) {
     GAMES("Games", "M", Icons.Default.SportsEsports),
     CATALOG("Catalog", "B", Icons.Default.Download),
-    DIAGNOSTICS("Diagnostics", "G", Icons.Default.Info),
-    SIGNING("Signing Keys", "K", Icons.Default.VpnKey)
+    DIAGNOSTICS("Diagnostics", "G", Icons.Default.Info)
 }
 
 class MainActivity : ComponentActivity() {
@@ -418,10 +415,6 @@ class MainActivity : ComponentActivity() {
                             },
                             privilegedClient = app.privilegedClient
                         )
-                        Screen.SIGNING -> SigningScreen(
-                            games = games,
-                            signingKeyManager = app.signingKeyManager
-                        )
                     }
 
                     // Persistent watermark
@@ -449,32 +442,26 @@ class MainActivity : ComponentActivity() {
                             },
                             onPatchGame = { targetGame, driver ->
                                 selectedGamePackage = null
-
                                 lifecycleScope.launch {
-                                    patchProgressStep = "Preparing export-only APK patch..."
+                                    patchProgressStep = "Applying per-app Vulkan driver..."
                                     patchProgressPercent = 0.05f
-
-                                    val res = orchestrator.preparePatchArtifact(
-                                        targetGame,
-                                        driver,
-                                    ) { step, progress ->
+                                    val res = orchestrator.patchAndInstallGame(targetGame, driver) { step, progress ->
                                         patchProgressStep = step
                                         patchProgressPercent = progress
                                     }
-
                                     patchProgressStep = null
-
                                     if (res.isSuccess) {
-                                        val outputDir = res.getOrThrow()
                                         Toast.makeText(
                                             this@MainActivity,
-                                            "Verified patch artifact created: ${outputDir.absolutePath}. Original app was not changed.",
+                                            "Driver staged for \${targetGame.appName}. Restart the game to initialize Zygisk Vulkan loading.",
                                             Toast.LENGTH_LONG
                                         ).show()
+                                        app.privilegedClient.refreshCapabilities()
+                                        loadGames()
                                     } else {
                                         Toast.makeText(
                                             this@MainActivity,
-                                            "Failed: ${res.exceptionOrNull()?.message}",
+                                            "Driver apply failed: \${res.exceptionOrNull()?.message}",
                                             Toast.LENGTH_LONG
                                         ).show()
                                     }
