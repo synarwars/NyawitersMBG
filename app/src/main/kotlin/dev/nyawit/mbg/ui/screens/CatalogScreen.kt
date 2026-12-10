@@ -1,6 +1,7 @@
 package dev.nyawit.mbg.ui.screens
 
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -27,6 +28,7 @@ import dev.nyawit.mbg.drivers.AdrenoGpu
 import dev.nyawit.mbg.drivers.CompatibilityStatus
 import dev.nyawit.mbg.drivers.DriverMetadata
 import dev.nyawit.mbg.drivers.DriverSource
+import dev.nyawit.mbg.drivers.UniversalGpuDetector
 import dev.nyawit.mbg.ui.components.GpuSupportBadges
 import dev.nyawit.mbg.ui.theme.*
 
@@ -43,6 +45,16 @@ fun CatalogScreen(
     onImportZip: (Uri) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val universalGpu = remember(detectedGpu.rawRenderer, detectedGpu.socModel) {
+        UniversalGpuDetector.detect(detectedGpu.rawRenderer, Build.MANUFACTURER, Build.HARDWARE, detectedGpu.socModel)
+    }
+    fun compatibility(driver: DriverMetadata): CompatibilityStatus {
+        return if (driver.artifactInventory.detectedAbis.isNotEmpty()) {
+            driver.gpuSupport.isCompatibleWith(universalGpu, driver.artifactInventory, Build.SUPPORTED_ABIS.toList())
+        } else {
+            driver.gpuSupport.isCompatibleWith(universalGpu)
+        }
+    }
     var selectedSourceId by rememberSaveable { mutableStateOf<String?>("all") }
     var showIncompatible by rememberSaveable { mutableStateOf(false) }
 
@@ -61,7 +73,7 @@ fun CatalogScreen(
 
     val hiddenIncompatibleCount = remember(sourceDrivers, detectedGpu) {
         sourceDrivers.count {
-            it.gpuSupport.isCompatibleWith(detectedGpu) == CompatibilityStatus.INCOMPATIBLE
+            compatibility(it) == CompatibilityStatus.INCOMPATIBLE
         }
     }
 
@@ -70,12 +82,12 @@ fun CatalogScreen(
             sourceDrivers
         } else {
             sourceDrivers.filter {
-                it.gpuSupport.isCompatibleWith(detectedGpu) != CompatibilityStatus.INCOMPATIBLE
+                compatibility(it) != CompatibilityStatus.INCOMPATIBLE
             }
         }
         visible.sortedWith(
             compareBy<DriverMetadata> {
-                when (it.gpuSupport.isCompatibleWith(detectedGpu)) {
+                when (compatibility(it)) {
                     CompatibilityStatus.COMPATIBLE -> 0
                     CompatibilityStatus.TENTATIVE -> 1
                     CompatibilityStatus.UNVERIFIED -> 2
@@ -91,7 +103,7 @@ fun CatalogScreen(
                 title = {
                     Column {
                         Text("Driver Catalog", fontWeight = FontWeight.Bold, fontSize = 20.sp, color = PrimaryNeon)
-                        Text("Mesa Turnip & Adreno Drivers • Filtered for ${detectedGpu.gen.label}", fontSize = 12.sp, color = TextSecondary)
+                        Text("Universal GPU Drivers • ${universalGpu.vendor.label}", fontSize = 12.sp, color = TextSecondary)
                     }
                 },
                 actions = {
@@ -104,11 +116,11 @@ fun CatalogScreen(
         },
         floatingActionButton = {
             FloatingActionButton(
-                onClick = { filePicker.launch("application/zip") },
+                onClick = { filePicker.launch(arrayOf("application/zip", "application/octet-stream", "application/x-sharedlib")) },
                 containerColor = PrimaryNeon,
                 contentColor = Color.Black
             ) {
-                Icon(Icons.Default.FileOpen, contentDescription = "Import Driver ZIP")
+                Icon(Icons.Default.FileOpen, contentDescription = "Import Driver ZIP or .so")
             }
         },
         containerColor = BgDark,
@@ -143,7 +155,7 @@ fun CatalogScreen(
                     Spacer(modifier = Modifier.width(8.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = detectedGpu.displayName,
+                            text = universalGpu.displayName,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 13.sp,
                             color = TextPrimary
