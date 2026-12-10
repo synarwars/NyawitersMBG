@@ -236,20 +236,20 @@ object UniversalGpuDetector {
     fun detect(renderer: String, manufacturer: String = "", hardware: String = "", socModel: String = ""): UniversalGpuInfo {
         val signal = "$renderer $manufacturer $hardware $socModel".lowercase()
         val vendor = when {
-            Regex("""\\b(adreno|qualcomm|qcom)\\b""").containsMatchIn(signal) -> GpuVendor.QUALCOMM
-            Regex("""\\b(mali|immortalis|arm)\\b""").containsMatchIn(signal) -> GpuVendor.ARM
-            Regex("""\\b(xclipse|samsung)\\b""").containsMatchIn(signal) -> GpuVendor.SAMSUNG
-            Regex("""\\b(powervr|imagination)\\b""").containsMatchIn(signal) -> GpuVendor.IMAGINATION
-            Regex("""\\b(nvidia|tegra|geforce)\\b""").containsMatchIn(signal) -> GpuVendor.NVIDIA
-            Regex("""\\b(radeon|amd)\\b""").containsMatchIn(signal) -> GpuVendor.AMD
-            Regex("""\\b(intel|iris|uhd graphics)\\b""").containsMatchIn(signal) -> GpuVendor.INTEL
-            Regex("""\\b(apple gpu|apple m[1-9])\\b""").containsMatchIn(signal) -> GpuVendor.APPLE
-            Regex("""\\b(videocore|broadcom)\\b""").containsMatchIn(signal) -> GpuVendor.BROADCOM
-            Regex("""\\b(vivante|gc[0-9]+)\\b""").containsMatchIn(signal) -> GpuVendor.VIVANTE
+            Regex("""\b(adreno|qualcomm|qcom)\b""").containsMatchIn(signal) -> GpuVendor.QUALCOMM
+            Regex("""\b(mali|immortalis|arm)\b""").containsMatchIn(signal) -> GpuVendor.ARM
+            Regex("""\b(xclipse|samsung)\b""").containsMatchIn(signal) -> GpuVendor.SAMSUNG
+            Regex("""\b(powervr|imagination)\b""").containsMatchIn(signal) -> GpuVendor.IMAGINATION
+            Regex("""\b(nvidia|tegra|geforce)\b""").containsMatchIn(signal) -> GpuVendor.NVIDIA
+            Regex("""\b(radeon|amd)\b""").containsMatchIn(signal) -> GpuVendor.AMD
+            Regex("""\b(intel|iris|uhd graphics)\b""").containsMatchIn(signal) -> GpuVendor.INTEL
+            Regex("""\b(apple gpu|apple m[1-9])\b""").containsMatchIn(signal) -> GpuVendor.APPLE
+            Regex("""\b(videocore|broadcom)\b""").containsMatchIn(signal) -> GpuVendor.BROADCOM
+            Regex("""\b(vivante|gc[0-9]+)\b""").containsMatchIn(signal) -> GpuVendor.VIVANTE
             else -> GpuVendor.UNKNOWN
         }
         val model = when (vendor) {
-            GpuVendor.QUALCOMM -> Regex("""(?i)adreno[^0-9]*(\\d{3})""").find(signal)?.groupValues?.get(1)?.let { "Adreno $it" }.orEmpty()
+            GpuVendor.QUALCOMM -> Regex("""(?i)adreno[^0-9]*(\d{3})""").find(signal)?.groupValues?.get(1)?.let { "Adreno $it" }.orEmpty()
             GpuVendor.ARM -> Regex("""(?i)(mali-[a-z0-9-]+|immortalis-[a-z0-9-]+)""").find(signal)?.value.orEmpty()
             GpuVendor.SAMSUNG -> Regex("""(?i)xclipse[^ ]*""").find(signal)?.value.orEmpty()
             GpuVendor.NVIDIA -> Regex("""(?i)(tegra[^ ]*|geforce[^ ]*)""").find(signal)?.value.orEmpty()
