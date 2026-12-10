@@ -464,9 +464,9 @@ class MainActivity : ComponentActivity() {
                                     if (res.isSuccess) {
                                         val msg =
                                             if (operatingMode == OperatingMode.ROOT) {
-                                                "Root driver ${driver.name} enabled for ${targetGame.appName} (Zero APK Patch)!"
+                                                "Root driver activation is disabled for safety; no system driver was changed.""
                                             } else {
-                                                "Successfully injected ${driver.name} into ${targetGame.appName}!"
+                                                "APK patch installed for ${targetGame.appName}; custom Vulkan loading remains disabled for safety."
                                             }
 
                                         Toast.makeText(
