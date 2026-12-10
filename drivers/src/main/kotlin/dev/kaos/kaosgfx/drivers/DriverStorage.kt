@@ -45,7 +45,7 @@ object DriverStorage {
             // 2. Migrate from subfolder 'drivers' if it was created inside NyawitersMBG
             val subfolder = File(targetDir, "drivers")
             if (subfolder.exists() && subfolder.isDirectory && subfolder.canonicalPath != targetDir.canonicalPath) {
-                subfolder.listFiles { _, name -> name.endsWith(".zip") }?.forEach { src ->
+                subfolder.listFiles { _, name -> listOf(".zip", ".adpkg", ".apk").any { name.endsWith(it, ignoreCase = true) } }?.forEach { src ->
                     val dest = File(targetDir, src.name)
                     if (!dest.exists()) {
                         src.copyTo(dest, overwrite = true)
