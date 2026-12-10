@@ -146,6 +146,57 @@ class RootDriverManager(
         )
     }
 
+    private suspend fun ensureZygiskModuleInstalled(): Result<Boolean> = withContext(Dispatchers.IO) {
+        try {
+            val state = execRoot("""
+                BASE=/data/adb/modules/nyawitersmbg
+                PENDING=/data/adb/modules_update/nyawitersmbg
+                if [ -s "$BASE/zygisk/arm64-v8a.so" ]; then
+                    if [ -f "$BASE/disable" ]; then echo DISABLED; else echo ACTIVE; fi
+                elif [ -s "$PENDING/zygisk/arm64-v8a.so" ]; then
+                    echo PENDING
+                else
+                    echo MISSING
+                fi
+            """.trimIndent())
+            when (state.stdout.trim()) {
+                "ACTIVE" -> return@withContext Result.success(false)
+                "DISABLED" -> return@withContext Result.failure(IllegalStateException("NyawitersMBG Zygisk module is disabled. Enable it in the root manager and reboot."))
+                "PENDING" -> return@withContext Result.failure(IllegalStateException("NyawitersMBG Zygisk module installation is pending. Reboot Android before applying a driver."))
+            }
+            val localZip = File(context.cacheDir, "nyawitersmbg-zygisk-payload.zip")
+            context.assets.open("nyawitersmbg-zygisk-payload.zip").use { input ->
+                localZip.outputStream().use { output -> input.copyTo(output) }
+            }
+            require(localZip.isFile && localZip.length() > 0L) { "Bundled Zygisk installer payload is empty." }
+            val remoteZip = "/data/local/tmp/nyawitersmbg-zygisk-payload.zip"
+            val staged = execRoot("mkdir -p /data/local/tmp && cp '${localZip.absolutePath}' '$remoteZip' && chmod 0644 '$remoteZip'")
+            if (!staged.isSuccess) throw IllegalStateException("Could not stage Zygisk installer: " + staged.combined)
+            val install = execRoot("""
+                ZIP='$remoteZip'
+                if command -v magisk >/dev/null 2>&1; then
+                    magisk --install-module "$ZIP"
+                elif [ -x /data/adb/magisk/magisk ]; then
+                    /data/adb/magisk/magisk --install-module "$ZIP"
+                elif [ -x /data/adb/ksud ]; then
+                    /data/adb/ksud module install "$ZIP"
+                elif command -v ksud >/dev/null 2>&1; then
+                    ksud module install "$ZIP"
+                elif [ -x /data/adb/apd ]; then
+                    /data/adb/apd module install "$ZIP"
+                else
+                    echo "No supported Magisk, KernelSU, or APatch module installer was found."
+                    exit 44
+                fi
+            """.trimIndent())
+            if (!install.isSuccess) throw IllegalStateException("Zygisk module installation failed: " + install.combined)
+            Result.success(true)
+        } catch (error: Exception) {
+            Log.e(TAG, "Zygisk module installation failed", error)
+            Result.failure(error)
+        }
+    }
+
     suspend fun applyRootDriver(
         packageName: String,
         driverZip: File,
