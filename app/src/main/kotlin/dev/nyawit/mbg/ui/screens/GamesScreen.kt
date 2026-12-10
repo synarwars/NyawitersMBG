@@ -162,7 +162,7 @@ fun GamesScreen(
                     .padding(bottom = 10.dp)
             ) {
                 Text(
-                    text = if (operatingMode == OperatingMode.ROOT) {
+                    text = if (rootStatus.isRootAvailable) {
                         "${filteredGames.size} apps (Zero-Patch Root Ready)"
                     } else {
                         "${filteredGames.size} patchable apps"
