@@ -32,7 +32,9 @@ data class ArtifactInventory(
     val metadataFields: Map<String, String> = emptyMap(),
     val warnings: List<String> = emptyList(),
     val files: List<String> = emptyList(),
-    val fileTypes: Map<String, Int> = emptyMap()
+    val fileTypes: Map<String, Int> = emptyMap(),
+    val textFiles: List<String> = emptyList(),
+    val textContents: Map<String, String> = emptyMap()
 ) {
     val detectedAbis: List<String> get() = elfObjects.map { it.abi }.filter { it != "unknown" }.distinct().sorted()
     val dependencies: List<String> get() = elfObjects.flatMap { it.neededLibraries }.distinct().sorted()
@@ -45,6 +47,8 @@ data class ArtifactInventory(
 object DriverArtifactScanner {
     private const val MAX_NATIVE_BYTES = 64 * 1024 * 1024
     private const val MAX_JSON_BYTES = 1024 * 1024
+    private const val MAX_TEXT_BYTES = 64 * 1024
+    private val TEXT_EXTENSIONS = setOf("txt", "md", "ini", "properties", "xml", "yaml", "yml", "toml", "cfg")
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     fun scan(file: File): ArtifactInventory {
@@ -106,9 +110,15 @@ object DriverArtifactScanner {
                 } catch (t: Throwable) {
                     warnings += "Cannot inspect $relative: ${t.message}"
                 }
+                in TEXT_EXTENSIONS -> try {
+                    textFiles += relative
+                    textContents[relative] = readBounded(f, MAX_TEXT_BYTES).toString(Charsets.UTF_8).take(8192)
+                } catch (t: Throwable) {
+                    warnings += "Cannot inspect $relative: ${t.message}"
+                }
             }
         }
-        return ArtifactInventory(count, 0, jsonFiles, libraries, elf, fields, warnings, allFiles, fileTypes)
+        return ArtifactInventory(count, 0, jsonFiles, libraries, elf, fields, warnings, allFiles, fileTypes, textFiles, textContents)
     }
 
     private fun scanArchive(file: File): ArtifactInventory {
@@ -145,13 +155,18 @@ object DriverArtifactScanner {
                             if (item.isElf) elf += item else warnings += "$path is not a valid ELF file"
                         }
                         path.endsWith(".so", true) -> warnings += "$path exceeds native library inspection limit"
+                        path.substringAfterLast('.', "").lowercase() in TEXT_EXTENSIONS && entry.size in 0..MAX_TEXT_BYTES.toLong() -> {
+                            textFiles += path
+                            textContents[path] = zip.getInputStream(entry).use { readBounded(it, MAX_TEXT_BYTES).toString(Charsets.UTF_8).take(8192) }
+                        }
+                        path.substringAfterLast('.', "").lowercase() in TEXT_EXTENSIONS -> warnings += "$path exceeds text inspection limit"
                     }
                 }
             }
         } catch (t: Throwable) {
             warnings += "Archive scan failed: ${t.message ?: t.javaClass.simpleName}"
         }
-        return ArtifactInventory(count, count, jsonFiles, libraries, elf, fields, warnings, allFiles, fileTypes)
+        return ArtifactInventory(count, count, jsonFiles, libraries, elf, fields, warnings, allFiles, fileTypes, textFiles, textContents)
     }
 
     private fun readBounded(file: File, limit: Int): ByteArray =
