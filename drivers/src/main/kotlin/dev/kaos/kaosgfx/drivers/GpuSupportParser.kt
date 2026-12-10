@@ -39,12 +39,34 @@ data class GpuSupport(
         if (gpu.vendor == GpuVendor.UNKNOWN || gpu.confidence == SupportConfidence.UNVERIFIED) {
             return CompatibilityStatus.UNVERIFIED
         }
-        if (supportedVendors.isEmpty()) {
-            return if (gpu.vendor == GpuVendor.QUALCOMM) CompatibilityStatus.UNVERIFIED
-                else CompatibilityStatus.UNVERIFIED
+        if (gpu.vendor !in supportedVendors) return CompatibilityStatus.UNVERIFIED
+        if (gpu.vendor == GpuVendor.QUALCOMM) {
+            val model = Regex("""(?i)adreno\\s*(?:\\(tm\\)\\s*)?(\\d{3})""").find(gpu.renderer)?.groupValues?.get(1)?.toIntOrNull()
+                ?: Regex("""(?i)adreno\\s*(\\d{3})""").find(gpu.model)?.groupValues?.get(1)?.toIntOrNull()
+                ?: return CompatibilityStatus.UNVERIFIED
+            val adreno = AdrenoGpu(model, AdrenoGen.fromModelNumber(model), gpu.renderer, gpu.socModel)
+            return isCompatibleWith(adreno)
         }
-        return if (gpu.vendor in supportedVendors) CompatibilityStatus.COMPATIBLE
+        return if (supportedVendors.contains(gpu.vendor)) CompatibilityStatus.COMPATIBLE
             else CompatibilityStatus.INCOMPATIBLE
+    }
+
+    fun isCompatibleWith(
+        gpu: UniversalGpuInfo,
+        inventory: ArtifactInventory,
+        deviceAbis: List<String>
+    ): CompatibilityStatus {
+        val vendorStatus = isCompatibleWith(gpu)
+        if (vendorStatus == CompatibilityStatus.INCOMPATIBLE) return vendorStatus
+        val binaryAbis = inventory.detectedAbis
+        if (binaryAbis.isNotEmpty() && deviceAbis.none { it in binaryAbis }) {
+            return CompatibilityStatus.INCOMPATIBLE
+        }
+        if (supportedAbis.isNotEmpty() && deviceAbis.none { it in supportedAbis }) {
+            return CompatibilityStatus.INCOMPATIBLE
+        }
+        if (binaryAbis.isEmpty()) return CompatibilityStatus.UNVERIFIED
+        return vendorStatus
     }
 
     fun isCompatibleWith(gpu: AdrenoGpu): CompatibilityStatus {
@@ -175,7 +197,7 @@ object GpuSupportParser {
         siblingAssetNames: List<String> = emptyList()
     ): GpuSupport {
         val parsed = parseAdreno(assetName, releaseName, tagName, bodyText, sourceRepo, siblingAssetNames)
-        val text = "$assetName $releaseName $tagName $bodyText"
+        val text = "$assetName $releaseName $tagName $bodyText $sourceRepo"
         val vendors = linkedSetOf<GpuVendor>()
         if (Regex("""\b(adreno|qualcomm|qcom)\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)) vendors += GpuVendor.QUALCOMM
         if (Regex("""\b(mali|immortalis|arm gpu)\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)) vendors += GpuVendor.ARM
