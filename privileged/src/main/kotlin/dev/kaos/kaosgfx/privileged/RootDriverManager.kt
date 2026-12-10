@@ -237,17 +237,18 @@ class RootDriverManager(
      */
     private suspend fun ensureZygiskModuleInstalled(): Result<Boolean> = withContext(Dispatchers.IO) {
         try {
-            val state = execRoot("""
+            val stateScript = """
                 ACTIVE='/data/adb/modules/nyawitersmbg'
                 PENDING='/data/adb/modules_update/nyawitersmbg'
-                if [ -s "${'/zygisk/arm64-v8a.so" ]; then
-                    if [ -f "$ACTIVE/disable" ]; then echo DISABLED; else echo ACTIVE; fi
-                elif [ -s "${'/zygisk/arm64-v8a.so" ]; then
+                if [ -s "§ACTIVE/zygisk/arm64-v8a.so" ]; then
+                    if [ -f "§ACTIVE/disable" ]; then echo DISABLED; else echo ACTIVE; fi
+                elif [ -s "§PENDING/zygisk/arm64-v8a.so" ]; then
                     echo PENDING
                 else
                     echo MISSING
                 fi
-            """.trimIndent())
+            """.replace("§", 36.toChar().toString()).trimIndent()
+            val state = execRoot(stateScript)
             when (state.stdout.trim()) {
                 "ACTIVE" -> return@withContext Result.success(false)
                 "DISABLED" -> return@withContext Result.failure(IllegalStateException("NyawitersMBG Zygisk module is disabled in the root manager. Enable it and reboot."))
@@ -260,26 +261,28 @@ class RootDriverManager(
             }
             require(localZip.isFile && localZip.length() > 0L) { "Bundled Zygisk installer payload is empty." }
             val remoteZip = "/data/local/tmp/nyawitersmbg-zygisk-payload.zip"
-            val staged = execRoot("mkdir -p /data/local/tmp && cp '${localZip.absolutePath}' '$remoteZip' && chmod 0644 '$remoteZip'")
+            val stageCommand = "mkdir -p /data/local/tmp && cp '" + localZip.absolutePath + "' '" + remoteZip + "' && chmod 0644 '" + remoteZip + "'"
+            val staged = execRoot(stageCommand)
             if (!staged.isSuccess) throw IllegalStateException("Could not stage Zygisk installer: " + staged.combined)
 
-            val install = execRoot("""
+            val installScript = """
                 ZIP='$remoteZip'
                 if command -v magisk >/dev/null 2>&1; then
-                    magisk --install-module "${'
+                    magisk --install-module "§ZIP"
                 elif [ -x /data/adb/magisk/magisk ]; then
-                    /data/adb/magisk/magisk --install-module "$ZIP"
+                    /data/adb/magisk/magisk --install-module "§ZIP"
                 elif [ -x /data/adb/ksud ]; then
-                    /data/adb/ksud module install "$ZIP"
+                    /data/adb/ksud module install "§ZIP"
                 elif command -v ksud >/dev/null 2>&1; then
-                    ksud module install "$ZIP"
+                    ksud module install "§ZIP"
                 elif [ -x /data/adb/apd ]; then
-                    /data/adb/apd module install "$ZIP"
+                    /data/adb/apd module install "§ZIP"
                 else
                     echo "No supported Magisk, KernelSU, or APatch module installer was found."
                     exit 44
                 fi
-            """.trimIndent())
+            """.replace("§", 36.toChar().toString()).trimIndent()
+            val install = execRoot(installScript)
             if (!install.isSuccess) throw IllegalStateException("Zygisk module installation failed: " + install.combined)
             val verified = execRoot("test -s /data/adb/modules_update/nyawitersmbg/zygisk/arm64-v8a.so || test -s /data/adb/modules/nyawitersmbg/zygisk/arm64-v8a.so")
             if (!verified.isSuccess) throw IllegalStateException("Root manager did not stage the NyawitersMBG Zygisk module. " + install.combined)
