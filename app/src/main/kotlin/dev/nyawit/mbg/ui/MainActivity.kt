@@ -65,7 +65,7 @@ enum class Screen(
 class MainActivity : ComponentActivity() {
 
     private val app by lazy { NyawitersMBGApplication.instance }
-    private val scanner by lazy { GameScanner(this) }
+    private val scanner by lazy { GameScanner(this) { app.privilegedClient.rootDriverManager.getStagedRootPackages() } }
     private val orchestrator by lazy {
         PatchOrchestrator(
             this,
