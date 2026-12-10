@@ -10,4 +10,5 @@ fi
 unzip -o "$ZIPFILE" -x 'META-INF/*' -d "$MODPATH" >&2
 [ -s "$MODPATH/zygisk/arm64-v8a.so" ] || abort "! Missing arm64 Zygisk binary."
 set_perm_recursive "$MODPATH" 0 0 0755 0644
+set_perm "$MODPATH/zygisk/arm64-v8a.so" 0 0 0755
 ui_print "- NyawitersMBG Zygisk module installed"
