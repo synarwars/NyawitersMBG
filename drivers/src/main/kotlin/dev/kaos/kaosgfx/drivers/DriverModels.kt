@@ -19,7 +19,7 @@ data class DriverMetadata(
     val driverType: DriverType = DriverType.TURNIP,
     var isInstalled: Boolean = false,
     var localPath: String? = null,
-    val artifactInventory: ArtifactInventory = ArtifactInventory()
+    var artifactInventory: ArtifactInventory = ArtifactInventory()
 )
 
 @Serializable
