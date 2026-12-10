@@ -486,7 +486,20 @@ class RootDriverManager(
         res.stdout.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
     }
 
-        suspend fun getDriverConfigRoot(packageName: String): String = withContext(Dispatchers.IO) {
+        suspend fun isZygiskModuleInstalled(): Boolean = withContext(Dispatchers.IO) {
+        execRoot("test -s /data/adb/modules/nyawitersmbg/zygisk/arm64-v8a.so && test ! -f /data/adb/modules/nyawitersmbg/disable").isSuccess
+    }
+
+    suspend fun getStagedRootPackages(): Set<String> = withContext(Dispatchers.IO) {
+        val result = execRoot("ls -1 '$KAOS_ROOT_DIR/drivers' 2>/dev/null")
+        if (!result.isSuccess) return@withContext emptySet()
+        result.stdout.lines()
+            .map { it.trim() }
+            .filter { it.matches(Regex("[A-Za-z0-9_.]{1,255}")) }
+            .toSet()
+    }
+
+    suspend fun getDriverConfigRoot(packageName: String): String = withContext(Dispatchers.IO) {
         val rootConfig = execRoot("cat '$KAOS_ROOT_DIR/drivers/$packageName/driver.json' 2>/dev/null")
         if (rootConfig.isSuccess && rootConfig.stdout.isNotBlank()) {
             return@withContext rootConfig.stdout
@@ -507,7 +520,7 @@ class RootDriverManager(
         val takeCount = if (maxLines in 10..500) maxLines else 150
         val script = """
             PID=$(pidof "$packageName" 2>/dev/null | awk '{print ${'$'}1}')
-            OUT=$(logcat -d -s NyawitersMBG-Bootstrap NyawitersMBG-Bridge NyawitersMBG-PLTHook Turnip freedreno vulkan Adreno MESA TU GraphicsEnvironment | tail -n $takeCount)
+            OUT=$(logcat -d -s NyawitersMBG-Bootstrap NyawitersMBG-Bridge NyawitersMBG-Zygisk NyawitersMBG-PLTHook Turnip freedreno vulkan Adreno MESA TU GraphicsEnvironment | tail -n $takeCount)
             if [ -n "${'$'}OUT" ]; then
                 echo "${'$'}OUT"
             elif [ -n "${'$'}PID" ]; then
