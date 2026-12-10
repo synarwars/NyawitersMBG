@@ -1,5 +1,6 @@
 package dev.nyawit.mbg.patcher
 
+import com.android.apksig.ApkVerifier
 import com.reandroid.apk.ApkModule
 import com.reandroid.archive.ByteInputSource
 import com.reandroid.archive.writer.ZipAligner
@@ -106,6 +107,23 @@ class ApkPatcherEngine {
         } finally {
             apkModule.close()
             tempUnsigned.delete()
+        }
+    }
+
+    /**
+     * Verifies the APK signature and archive structure before an artifact is exposed to the user.
+     * Returns an empty list only when apksig reports a fully verified signature.
+     */
+    fun verifySignedApk(apk: File): List<String> {
+        if (!apk.isFile || apk.length() <= 0L) {
+            return listOf("APK output is missing or empty.")
+        }
+        return try {
+            val result = ApkVerifier.Builder(apk).build().verify()
+            if (result.isVerified) emptyList()
+            else result.errors.map { it.toString() }.ifEmpty { listOf("APK signature verification failed.") }
+        } catch (error: Exception) {
+            listOf("APK verification error: ${error.message ?: error.javaClass.simpleName}")
         }
     }
 
