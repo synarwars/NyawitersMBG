@@ -189,8 +189,8 @@ fun GameDetailSheet(
     val scope = rememberCoroutineScope()
 
     // Poll live PID if custom driver is active
-    LaunchedEffect(game.packageName, game.hasCustomDriver) {
-        if (game.hasCustomDriver && privilegedClient != null) {
+    LaunchedEffect(game.packageName, game.hasCustomDriver, game.isRootActive) {
+        if ((game.hasCustomDriver || game.isRootActive) && privilegedClient != null) {
             val res = privilegedClient.getPackageProcessId(game.packageName)
             livePid = res.getOrNull()
         }
@@ -205,6 +205,26 @@ fun GameDetailSheet(
             val pidRes = privilegedClient.getPackageProcessId(game.packageName)
             livePid = pidRes.getOrNull()
             isLogLoading = false
+        }
+    }
+    val zygiskRuntimeStatus = when {
+        logContent.contains("Per-app Vulkan loader hook active for \${game.packageName}") -> "Loaded"
+        logContent.contains("Per-app Vulkan loader hook failed for \${game.packageName}") ||
+            logContent.contains("Per-app driver preparation failed for \${game.packageName}") ||
+            logContent.contains("No valid per-app Vulkan driver could be prepared for \${game.packageName}") ||
+            logContent.contains("Root companion unavailable for \${game.packageName}") -> "Failed"
+        game.isRootActive -> "Staged — not confirmed"
+        else -> "Not active"
+    }
+    val zygiskStatusColor = when (zygiskRuntimeStatus) {
+        "Loaded" -> PrimaryNeon
+        "Failed" -> ErrorRed
+        else -> WarningOrange
+    }
+
+    LaunchedEffect(game.packageName, game.hasCustomDriver, game.isRootActive) {
+        if ((game.hasCustomDriver || game.isRootActive) && privilegedClient != null) {
+            refreshLogs()
         }
     }
 
@@ -297,7 +317,7 @@ fun GameDetailSheet(
                 }
             } else {
                 // Live Pipeline Status Card (if Patched or Root Active)
-                if (game.hasCustomDriver && !isRootMode) {
+                if (game.hasCustomDriver || game.isRootActive) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth()
@@ -325,7 +345,7 @@ fun GameDetailSheet(
                                 Icon(Icons.Default.CheckCircle, contentDescription = null, tint = PrimaryNeon, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "APK Patched — Custom Driver Not Active",
+                                    text = "Per-App Vulkan Driver Runtime",
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 14.sp,
                                     color = PrimaryNeon
@@ -349,18 +369,13 @@ fun GameDetailSheet(
                                 fontSize = 11.sp,
                                 color = TextSecondary
                             )
-                            SimpleBadge(text = "Custom Vulkan: Disabled by Safety Lock", color = WarningOrange)
+                            SimpleBadge(text = "Zygisk: $zygiskRuntimeStatus", color = zygiskStatusColor)
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = "Runtime result: patched package detected, but custom driver is not loaded. Process state below only reports whether the target app is running.",
-                                fontSize = 12.sp,
-                                color = TextSecondary
-                            )
-                            Text(
-                                text = if (game.isRootActive) {
-                                    "Legacy root opt-in detected; system driver activation is locked and unverified."
-                                } else {
-                                    "Bootstrap metadata detected. Native custom-driver hooks are disabled; Android native GLES, Vulkan and HWUI remain unchanged."
+                                text = when (zygiskRuntimeStatus) {
+                                    "Loaded" -> "Zygisk confirmed the custom Vulkan loader hook in this app process. Native GLES and HWUI remain system-managed."
+                                    "Failed" -> "Zygisk reported a driver preparation or loader failure. The stock Android Vulkan loader remains available."
+                                    else -> "The per-app driver is staged. Runtime loading is not confirmed until the game starts and Zygisk reports success."
                                 },
                                 fontSize = 12.sp,
                                 color = TextSecondary,
@@ -392,17 +407,18 @@ fun GameDetailSheet(
 
                 // Action Buttons: Apply/Update & Restore
                 val patchCanBePrepared =
-                    !game.isDenylisted &&
+                    isRootMode &&
                     !game.hasCustomDriver &&
+                    !game.isRootActive &&
                     selectedDriver != null &&
                     Build.SUPPORTED_ABIS.any { it == "arm64-v8a" }
 
                 val buttonLabel = when {
-                    game.isDenylisted -> "Patch Blocked (Protected Game)"
-                    game.hasCustomDriver -> "Already Patched — Restore First"
+                    game.hasCustomDriver || game.isRootActive -> "Driver Already Applied — Restore First"
+                    !isRootMode -> "Root Required for Zygisk Injection"
                     selectedDriver == null -> "Select a Driver"
-                    Build.SUPPORTED_ABIS.none { it == "arm64-v8a" } -> "Patch Payload Not Available for This ABI"
-                    else -> "Prepare Patch APK (Export Only)"
+                    Build.SUPPORTED_ABIS.none { it == "arm64-v8a" } -> "Zygisk Payload Not Available for This ABI"
+                    else -> "Apply Per-App Vulkan Driver"
                 }
 
                 Button(
@@ -428,12 +444,12 @@ fun GameDetailSheet(
                 }
 
                 Text(
-                    "Creates a signed patch artifact for testing only. It does not install or modify the target app. The selected driver is recorded as metadata only; custom Vulkan loading remains disabled.",
-                    color = WarningOrange,
+                    "Root mode stages the selected Vulkan driver for this package through Zygisk. The target APK, native GLES driver and HWUI settings are not modified. Shizuku remains available for diagnostics and package management.",
+                    color = TextSecondary,
                     fontSize = 12.sp
                 )
 
-                if (game.hasCustomDriver && !isRootMode) {
+                if (game.hasCustomDriver || game.isRootActive) {
                     Spacer(modifier = Modifier.height(10.dp))
                     OutlinedButton(
                         onClick = { onUnpatchGame(game) },
@@ -463,7 +479,7 @@ fun GameDetailSheet(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
-                                    text = "Active in App: ${activeDriver.name}",
+                                    text = "Configured Driver: ${activeDriver.name}",
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 13.sp,
                                     color = PrimaryNeon,
@@ -472,7 +488,7 @@ fun GameDetailSheet(
                                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                SimpleBadge(text = "Currently Active", color = PrimaryNeon)
+                                SimpleBadge(text = "Configured", color = PrimaryNeon)
                             }
                             Text(
                                 text = "Author: ${activeDriver.author} • Target: ${activeDriver.libraryName}",
