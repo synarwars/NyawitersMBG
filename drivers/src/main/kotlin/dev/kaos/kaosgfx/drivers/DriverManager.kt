@@ -49,11 +49,16 @@ class DriverManager(private val context: Context) {
                 Log.w(TAG, "Zip inspection warning: ${e.message}")
             }
 
+            val inventory = DriverArtifactScanner.scan(destFile)
+            val discoveredLibrary = inventory.metadataFields.entries
+                .firstOrNull { it.key.substringAfterLast(':').substringAfterLast('.').equals("libraryName", true) }
+                ?.value?.trim()
+            if (!discoveredLibrary.isNullOrBlank()) libName = discoveredLibrary
             val gpuSupport = GpuSupportParser.parse(
                 assetName = fileName,
                 releaseName = metaName,
                 tagName = metaVersion,
-                bodyText = metaDesc
+                bodyText = metaDesc + " " + inventory.metadataFields.values.joinToString(" ")
             )
             val driverType = GpuSupportParser.inferDriverType(
                 assetName = fileName,
@@ -75,7 +80,8 @@ class DriverManager(private val context: Context) {
                 gpuSupport = gpuSupport,
                 driverType = driverType,
                 isInstalled = true,
-                localPath = destFile.absolutePath
+                localPath = destFile.absolutePath,
+                artifactInventory = inventory
             )
             Result.success(meta)
         } catch (e: Exception) {
