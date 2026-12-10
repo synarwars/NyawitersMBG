@@ -127,7 +127,10 @@ object DriverArtifactScanner {
                     val entry = entries.nextElement()
                     if (entry.isDirectory) continue
                     count++
-                    val path = entry.name.replace('\\\\', '/')
+                    val path = entry.name.replace('\\', '/')
+                    allFiles += path
+                    val ext = path.substringAfterLast('.', "").lowercase().ifBlank { "<none>" }
+                    fileTypes[ext] = (fileTypes[ext] ?: 0) + 1
                     when {
                         path.endsWith(".json", true) && entry.size in 0..MAX_JSON_BYTES.toLong() -> {
                             jsonFiles += path
