@@ -600,23 +600,7 @@ class RootDriverManager(
         }
     }
 
-    suspend fun getOptedInRootPackages(): Set<String> = withContext(Dispatchers.IO) {
-        try {
-            val raw = android.provider.Settings.Global.getString(
-                context.contentResolver,
-                "updatable_driver_production_opt_in_apps"
-            )
-            if (!raw.isNullOrBlank() && raw != "null") {
-                return@withContext raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
-            }
-        } catch (_: Exception) {
-        }
-        val res = execRoot("settings get global updatable_driver_production_opt_in_apps")
-        if (!res.isSuccess || res.stdout == "null" || res.stdout.isBlank()) return@withContext emptySet()
-        res.stdout.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
-    }
-
-        suspend fun getDriverConfigRoot(packageName: String): String = withContext(Dispatchers.IO) {
+    suspend fun getDriverConfigRoot(packageName: String): String = withContext(Dispatchers.IO) {
         val rootConfig = execRoot("cat '$KAOS_ROOT_DIR/drivers/$packageName/driver.json' 2>/dev/null")
         if (rootConfig.isSuccess && rootConfig.stdout.isNotBlank()) {
             return@withContext rootConfig.stdout
