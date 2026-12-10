@@ -4,9 +4,7 @@ import android.content.Context
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 import java.io.File
-import java.util.zip.ZipFile
 
 data class RootStatus(
     val isRootAvailable: Boolean,
@@ -307,53 +305,4 @@ class RootDriverManager(
         res.stdout.trim().split("\\s+".toRegex()).firstOrNull()?.toIntOrNull() ?: -1
     }
 
-    private suspend fun writeRootDriverConfigs(packageName: String, configJson: String) {
-        try {
-            val dlDir = File("/sdcard/Download/NyawitersMBG/configs").apply { mkdirs() }
-            File(dlDir, "$packageName.json").writeText(configJson)
-        } catch (_: Exception) {
-        }
-        val escaped = configJson.replace("'", "'\\''")
-        execRoot(
-            """
-            mkdir -p "/data/local/tmp/nyawitersmbg/$packageName"
-            mkdir -p "/sdcard/Download/NyawitersMBG/configs"
-            printf '%s' '$escaped' > "/data/local/tmp/nyawitersmbg/$packageName/nyawitersmbg_driver_config.json"
-            printf '%s' '$escaped' > "/sdcard/Download/NyawitersMBG/configs/$packageName.json"
-            chmod -R 777 "/data/local/tmp/nyawitersmbg/$packageName"
-            """.trimIndent()
-        )
-    }
-
-    private fun extractVulkanSoFromZip(driverZip: File, libraryNameHint: String, destFile: File) {
-        ZipFile(driverZip).use { zip ->
-            var targetLibName = libraryNameHint
-
-            // Check meta.json inside the zip first
-            val metaEntry = zip.getEntry("meta.json")
-            if (metaEntry != null) {
-                try {
-                    val metaStr = zip.getInputStream(metaEntry).bufferedReader().use { it.readText() }
-                    val json = JSONObject(metaStr)
-                    val metaLib = json.optString("libraryName", "")
-                    if (metaLib.isNotBlank()) {
-                        targetLibName = metaLib
-                    }
-                } catch (_: Exception) {
-                }
-            }
-
-            val entries = zip.entries().asSequence().toList()
-            val chosenEntry = entries.firstOrNull { !it.isDirectory && it.name.substringAfterLast('/') == targetLibName }
-                ?: entries.firstOrNull { !it.isDirectory && it.name.endsWith(".so", ignoreCase = true) && it.name.contains("vulkan", ignoreCase = true) }
-                ?: entries.firstOrNull { !it.isDirectory && it.name.endsWith(".so", ignoreCase = true) }
-                ?: throw IllegalArgumentException("No Vulkan .so library found inside ${driverZip.name}")
-
-            zip.getInputStream(chosenEntry).use { input ->
-                destFile.outputStream().use { output ->
-                    input.copyTo(output)
-                }
-            }
-        }
-    }
 }
