@@ -444,7 +444,7 @@ fun GameDetailSheet(
                 }
 
                 Text(
-                    "Root mode stages the selected Vulkan driver for this package through Zygisk. The target APK, native GLES driver and HWUI settings are not modified. Shizuku remains available for diagnostics and package management.",
+                    "Root execution (direct Root or Shizuku with granted shell su access) stages the selected Vulkan driver for this package through Zygisk. Shizuku without shell root remains available for supported shell and package operations, but Android does not allow it to inject a native library into another app process by itself. The target APK, native GLES driver and HWUI settings are not modified.",
                     color = TextSecondary,
                     fontSize = 12.sp
                 )
