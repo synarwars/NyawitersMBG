@@ -20,6 +20,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.nyawit.mbg.drivers.AdrenoGpu
+import dev.nyawit.mbg.drivers.UniversalGpuDetector
 import dev.nyawit.mbg.privileged.ModePreference
 import dev.nyawit.mbg.privileged.OperatingMode
 import dev.nyawit.mbg.privileged.PrivilegedClient
@@ -40,6 +41,14 @@ fun DiagnosticsScreen(
     privilegedClient: PrivilegedClient,
     modifier: Modifier = Modifier
 ) {
+    val universalGpu = remember(detectedGpu.rawRenderer, detectedGpu.socModel) {
+        UniversalGpuDetector.detect(
+            renderer = detectedGpu.rawRenderer,
+            manufacturer = Build.MANUFACTURER,
+            hardware = Build.HARDWARE,
+            socModel = detectedGpu.socModel
+        )
+    }
     var probeOutput by remember { mutableStateOf<String?>(null) }
     var isProbing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -83,7 +92,12 @@ fun DiagnosticsScreen(
                     DiagRow("Hardware / Board", "${Build.HARDWARE} / ${Build.BOARD}")
                     DiagRow("SoC Model", detectedGpu.socModel.ifBlank { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Build.SOC_MODEL else Build.HARDWARE })
                     DiagRow("GPU Model", detectedGpu.displayName)
+                    DiagRow("GPU Vendor (Universal)", universalGpu.vendor.label)
+                    DiagRow("GPU Profile", universalGpu.displayName)
+                    DiagRow("GPU Identification", universalGpu.confidence.name)
                     DiagRow("GPU Generation", detectedGpu.gen.label)
+                    DiagRow("HWUI / Skia Renderer", "System-managed; native HWUI is not modified")
+                    DiagRow("SkiaVK / SkiaGL", "Default system policy (read-only safety mode)")
                     DiagRow("Raw KGSL / GL Renderer", detectedGpu.rawRenderer)
                     DiagRow("Android OS", "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
                     DiagRow("Kernel Page Size", "${detectedGpu.pageSizeKb * 1024} bytes (${detectedGpu.pageSizeKb} KB)")
@@ -126,9 +140,9 @@ fun DiagnosticsScreen(
                     DiagRow(
                         "Driver Injection Strategy",
                         if (operatingMode == OperatingMode.ROOT) {
-                            "Zero-Patch GraphicsEnvironment Carrier + Linker Namespace Unload"
+                            "Locked for system safety; no native graphics driver changes"
                         } else {
-                            "In-Process Bootstrap (TurnipAppComponentFactory + PLT Hook)"
+                            "APK metadata/bootstrap only; custom Vulkan injection is fail-closed"
                         }
                     )
 
@@ -191,7 +205,7 @@ fun DiagnosticsScreen(
                         probeOutput = buildString {
                             appendLine("Physical Hardware & Privilege Probe:")
                             appendLine("• SoC: ${detectedGpu.socModel} (${Build.BOARD})")
-                            appendLine("• GPU: ${detectedGpu.displayName} [raw: ${detectedGpu.rawRenderer}]")
+                            appendLine("• GPU: ${universalGpu.displayName} [${universalGpu.vendor.label}; raw: ${detectedGpu.rawRenderer}]")
                             appendLine("• Kernel Page Size: ${detectedGpu.pageSizeKb} KB")
                             appendLine("• Active Mode: ${refreshedMode.label}")
                             if (rStat.isRootAvailable) {
