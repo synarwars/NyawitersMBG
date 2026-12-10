@@ -254,7 +254,7 @@ class PrivilegedClient(private val context: Context) {
     }
 
     suspend fun forceStop(packageName: String): Result<Unit> = withContext(Dispatchers.IO) {
-        if (isRootModeActive()) {
+        if (hasRootExecutionAvailable()) {
             val res = rootDriverManager.execRoot("am force-stop '$packageName'")
             return@withContext if (res.isSuccess) Result.success(Unit) else Result.failure(RuntimeException(res.combined))
         }
@@ -278,7 +278,7 @@ class PrivilegedClient(private val context: Context) {
     }
 
     suspend fun getDriverConfig(packageName: String): Result<String> = withContext(Dispatchers.IO) {
-        if (isRootModeActive()) {
+        if (hasRootExecutionAvailable()) {
             return@withContext Result.success(rootDriverManager.getDriverConfigRoot(packageName))
         }
         val service = getService().getOrElse { return@withContext Result.failure(it) }
@@ -291,7 +291,7 @@ class PrivilegedClient(private val context: Context) {
     }
 
     suspend fun getPipelineLogs(packageName: String, maxLines: Int = 150): Result<String> = withContext(Dispatchers.IO) {
-        if (isRootModeActive()) {
+        if (hasRootExecutionAvailable()) {
             return@withContext Result.success(rootDriverManager.getPipelineLogsRoot(packageName, maxLines))
         }
         val service = getService().getOrElse { return@withContext Result.failure(it) }
@@ -304,7 +304,7 @@ class PrivilegedClient(private val context: Context) {
     }
 
     suspend fun getPackageProcessId(packageName: String): Result<Int> = withContext(Dispatchers.IO) {
-        if (isRootModeActive()) {
+        if (hasRootExecutionAvailable()) {
             return@withContext Result.success(rootDriverManager.getPackageProcessIdRoot(packageName))
         }
         val service = getService().getOrElse { return@withContext Result.failure(it) }
