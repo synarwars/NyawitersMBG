@@ -202,3 +202,60 @@ object GpuDetector {
         }
     }
 }
+
+
+@Serializable
+enum class GpuVendor(val label: String) {
+    QUALCOMM("Qualcomm"),
+    ARM("ARM"),
+    SAMSUNG("Samsung"),
+    IMAGINATION("Imagination Technologies"),
+    NVIDIA("NVIDIA"),
+    AMD("AMD"),
+    INTEL("Intel"),
+    APPLE("Apple"),
+    BROADCOM("Broadcom"),
+    VIVANTE("Vivante"),
+    UNKNOWN("Unknown")
+}
+
+@Serializable
+data class UniversalGpuInfo(
+    val vendor: GpuVendor,
+    val renderer: String,
+    val model: String = "",
+    val socModel: String = "",
+    val confidence: SupportConfidence = SupportConfidence.UNVERIFIED
+) {
+    val displayName: String
+        get() = listOf(vendor.label, model.ifBlank { renderer }).filter { it.isNotBlank() }.distinct().joinToString(" ")
+}
+
+/** Vendor-neutral GPU classification; never assumes Qualcomm or a specific handset. */
+object UniversalGpuDetector {
+    fun detect(renderer: String, manufacturer: String = "", hardware: String = "", socModel: String = ""): UniversalGpuInfo {
+        val signal = "$renderer $manufacturer $hardware $socModel".lowercase()
+        val vendor = when {
+            Regex("""\\b(adreno|qualcomm|qcom)\\b""").containsMatchIn(signal) -> GpuVendor.QUALCOMM
+            Regex("""\\b(mali|immortalis|arm)\\b""").containsMatchIn(signal) -> GpuVendor.ARM
+            Regex("""\\b(xclipse|samsung)\\b""").containsMatchIn(signal) -> GpuVendor.SAMSUNG
+            Regex("""\\b(powervr|imagination)\\b""").containsMatchIn(signal) -> GpuVendor.IMAGINATION
+            Regex("""\\b(nvidia|tegra|geforce)\\b""").containsMatchIn(signal) -> GpuVendor.NVIDIA
+            Regex("""\\b(radeon|amd)\\b""").containsMatchIn(signal) -> GpuVendor.AMD
+            Regex("""\\b(intel|iris|uhd graphics)\\b""").containsMatchIn(signal) -> GpuVendor.INTEL
+            Regex("""\\b(apple gpu|apple m[1-9])\\b""").containsMatchIn(signal) -> GpuVendor.APPLE
+            Regex("""\\b(videocore|broadcom)\\b""").containsMatchIn(signal) -> GpuVendor.BROADCOM
+            Regex("""\\b(vivante|gc[0-9]+)\\b""").containsMatchIn(signal) -> GpuVendor.VIVANTE
+            else -> GpuVendor.UNKNOWN
+        }
+        val model = when (vendor) {
+            GpuVendor.QUALCOMM -> Regex("""(?i)adreno[^0-9]*(\\d{3})""").find(signal)?.groupValues?.get(1)?.let { "Adreno $it" }.orEmpty()
+            GpuVendor.ARM -> Regex("""(?i)(mali-[a-z0-9-]+|immortalis-[a-z0-9-]+)""").find(signal)?.value.orEmpty()
+            GpuVendor.SAMSUNG -> Regex("""(?i)xclipse[^ ]*""").find(signal)?.value.orEmpty()
+            GpuVendor.NVIDIA -> Regex("""(?i)(tegra[^ ]*|geforce[^ ]*)""").find(signal)?.value.orEmpty()
+            else -> ""
+        }
+        val confidence = if (vendor == GpuVendor.UNKNOWN) SupportConfidence.UNVERIFIED else SupportConfidence.EXPLICIT
+        return UniversalGpuInfo(vendor, renderer.ifBlank { "Renderer unavailable" }, model, socModel, confidence)
+    }
+}
