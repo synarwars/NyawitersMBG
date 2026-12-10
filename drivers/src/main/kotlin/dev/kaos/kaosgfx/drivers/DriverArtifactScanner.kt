@@ -41,7 +41,7 @@ data class ArtifactInventory(
  * ZIP archives, directory trees, JSON metadata and ELF shared objects are inspected together.
  */
 object DriverArtifactScanner {
-    private const val MAX_NATIVE_BYTES = 128 * 1024 * 1024
+    private const val MAX_NATIVE_BYTES = 64 * 1024 * 1024
     private const val MAX_JSON_BYTES = 1024 * 1024
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
@@ -52,7 +52,7 @@ object DriverArtifactScanner {
         return when {
             file.isDirectory -> scanDirectory(file)
             file.extension.equals("zip", true) || file.extension.equals("apk", true) -> scanArchive(file)
-            file.extension.equals("so", true) -> {
+            file.extension.equals("so", true) -> try {
                 val elf = inspectElf(file.name, readBounded(file, MAX_NATIVE_BYTES))
                 ArtifactInventory(
                     scannedFiles = 1,
@@ -60,10 +60,14 @@ object DriverArtifactScanner {
                     elfObjects = listOf(elf).filter { it.isElf },
                     warnings = if (elf.isElf) emptyList() else listOf("${file.name} is not a valid ELF shared object")
                 )
+            } catch (t: Throwable) {
+                ArtifactInventory(scannedFiles = 1, warnings = listOf("Cannot inspect ${file.name}: ${t.message}"))
             }
-            file.extension.equals("json", true) -> {
+            file.extension.equals("json", true) -> try {
                 val fields = parseJsonFields(file.name, readBounded(file, MAX_JSON_BYTES))
                 ArtifactInventory(scannedFiles = 1, jsonFiles = listOf(file.name), metadataFields = fields)
+            } catch (t: Throwable) {
+                ArtifactInventory(scannedFiles = 1, jsonFiles = listOf(file.name), warnings = listOf("Cannot inspect ${file.name}: ${t.message}"))
             }
             else -> ArtifactInventory(scannedFiles = 1, warnings = listOf("Unsupported artifact container: ${file.name}"))
         }
@@ -80,14 +84,18 @@ object DriverArtifactScanner {
             count++
             val relative = f.relativeTo(root).invariantSeparatorsPath
             when (f.extension.lowercase()) {
-                "json" -> {
+                "json" -> try {
                     jsonFiles += relative
                     fields.putAll(parseJsonFields(relative, readBounded(f, MAX_JSON_BYTES)))
+                } catch (t: Throwable) {
+                    warnings += "Cannot inspect $relative: ${t.message}"
                 }
-                "so" -> {
+                "so" -> try {
                     libraries += relative
                     val item = inspectElf(relative, readBounded(f, MAX_NATIVE_BYTES))
                     if (item.isElf) elf += item else warnings += "$relative is not a valid ELF file"
+                } catch (t: Throwable) {
+                    warnings += "Cannot inspect $relative: ${t.message}"
                 }
             }
         }
@@ -112,13 +120,13 @@ object DriverArtifactScanner {
                     when {
                         path.endsWith(".json", true) && entry.size in 0..MAX_JSON_BYTES.toLong() -> {
                             jsonFiles += path
-                            val bytes = zip.getInputStream(entry).use { it.readBytes() }
+                            val bytes = zip.getInputStream(entry).use { readBounded(it, MAX_JSON_BYTES) }
                             fields.putAll(parseJsonFields(path, bytes))
                         }
                         path.endsWith(".json", true) -> warnings += "$path exceeds JSON inspection limit"
                         path.endsWith(".so", true) && entry.size in 0..MAX_NATIVE_BYTES.toLong() -> {
                             libraries += path
-                            val bytes = zip.getInputStream(entry).use { it.readBytes() }
+                            val bytes = zip.getInputStream(entry).use { readBounded(it, MAX_NATIVE_BYTES) }
                             val item = inspectElf(path, bytes)
                             if (item.isElf) elf += item else warnings += "$path is not a valid ELF file"
                         }
@@ -132,7 +140,10 @@ object DriverArtifactScanner {
         return ArtifactInventory(count, count, jsonFiles, libraries, elf, fields, warnings)
     }
 
-    private fun readBounded(file: File, limit: Int): ByteArray = file.inputStream().use { input ->
+    private fun readBounded(file: File, limit: Int): ByteArray =
+        file.inputStream().use { readBounded(it, limit) }
+
+    private fun readBounded(input: java.io.InputStream, limit: Int): ByteArray {
         val out = java.io.ByteArrayOutputStream()
         val buffer = ByteArray(8192)
         var total = 0
@@ -140,10 +151,10 @@ object DriverArtifactScanner {
             val n = input.read(buffer)
             if (n < 0) break
             total += n
-            require(total <= limit) { "Artifact exceeds inspection limit" }
+            require(total <= limit) { "Artifact exceeds inspection limit ($limit bytes)" }
             out.write(buffer, 0, n)
         }
-        out.toByteArray()
+        return out.toByteArray()
     }
 
     private fun parseJsonFields(path: String, bytes: ByteArray): Map<String, String> {
