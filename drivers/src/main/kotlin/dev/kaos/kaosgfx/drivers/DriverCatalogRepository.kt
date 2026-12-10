@@ -249,7 +249,7 @@ class DriverCatalogRepository(private val context: Context) {
 
     fun markInstalledDrivers(drivers: List<DriverMetadata>) {
         val dir = storageDir
-        val installedFiles = dir.listFiles { _, name -> name.endsWith(".zip", ignoreCase = true) } ?: emptyArray()
+        val installedFiles = dir.listFiles { _, name -> listOf(".zip", ".adpkg", ".apk").any { name.endsWith(it, ignoreCase = true) } } ?: emptyArray()
         val installedMap = installedFiles.associateBy { it.name.lowercase() }
 
         for (driver in drivers) {
@@ -284,7 +284,7 @@ class DriverCatalogRepository(private val context: Context) {
 
     fun getInstalledDrivers(): List<DriverMetadata> {
         val list = mutableListOf<DriverMetadata>()
-        val files = storageDir.listFiles { _, name -> name.endsWith(".zip", ignoreCase = true) } ?: return emptyList()
+        val files = storageDir.listFiles { _, name -> listOf(".zip", ".adpkg", ".apk").any { name.endsWith(it, ignoreCase = true) } } ?: return emptyList()
         for (file in files) {
             val id = file.nameWithoutExtension
             var metaName = file.name
