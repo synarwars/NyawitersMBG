@@ -453,7 +453,7 @@ class MainActivity : ComponentActivity() {
                                     if (res.isSuccess) {
                                         Toast.makeText(
                                             this@MainActivity,
-                                            "Driver staged for \${targetGame.appName}. Restart the game to initialize Zygisk Vulkan loading.",
+                                            "Driver staged for ${targetGame.appName}. Restart the game to initialize Zygisk Vulkan loading.",
                                             Toast.LENGTH_LONG
                                         ).show()
                                         app.privilegedClient.refreshCapabilities()
@@ -461,7 +461,7 @@ class MainActivity : ComponentActivity() {
                                     } else {
                                         Toast.makeText(
                                             this@MainActivity,
-                                            "Driver apply failed: \${res.exceptionOrNull()?.message}",
+                                            "Driver apply failed: ${res.exceptionOrNull()?.message}",
                                             Toast.LENGTH_LONG
                                         ).show()
                                     }
