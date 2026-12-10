@@ -208,11 +208,11 @@ fun GameDetailSheet(
         }
     }
     val zygiskRuntimeStatus = when {
-        logContent.contains("Per-app Vulkan loader hook active for \${game.packageName}") -> "Loaded"
-        logContent.contains("Per-app Vulkan loader hook failed for \${game.packageName}") ||
-            logContent.contains("Per-app driver preparation failed for \${game.packageName}") ||
-            logContent.contains("No valid per-app Vulkan driver could be prepared for \${game.packageName}") ||
-            logContent.contains("Root companion unavailable for \${game.packageName}") -> "Failed"
+        logContent.contains("Per-app Vulkan loader hook active for ${game.packageName}") -> "Loaded"
+        logContent.contains("Per-app Vulkan loader hook failed for ${game.packageName}") ||
+            logContent.contains("Per-app driver preparation failed for ${game.packageName}") ||
+            logContent.contains("No valid per-app Vulkan driver could be prepared for ${game.packageName}") ||
+            logContent.contains("Root companion unavailable for ${game.packageName}") -> "Failed"
         game.isRootActive -> "Staged — not confirmed"
         else -> "Not active"
     }
