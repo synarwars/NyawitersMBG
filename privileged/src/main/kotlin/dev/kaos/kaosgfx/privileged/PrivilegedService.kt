@@ -20,7 +20,7 @@ class PrivilegedService : IPrivilegedService.Stub() {
     }
 
     override fun installPackage(baseApkPath: String, splitApkPaths: List<String>?): Int {
-        val resultStr = installPackageDetailed("", baseApkPath, splitApkPaths, true)
+        val resultStr = installPackageDetailed("", baseApkPath, splitApkPaths, false)
         return if (resultStr.isEmpty()) 0 else -1
     }
 
@@ -54,48 +54,16 @@ class PrivilegedService : IPrivilegedService.Stub() {
                 dest.absolutePath
             }
 
-            var result = if (stagedSplits.isEmpty()) {
+            val result = if (stagedSplits.isEmpty()) {
                 installSingleApk(stagedBase)
             } else {
                 installSplitApks(stagedBase, stagedSplits)
             }
 
             val isSigMismatch = result.combinedOutput.contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE", ignoreCase = true) ||
-                    result.combinedOutput.contains("signatures do not match", ignoreCase = true)
-
-            if (!result.isSuccess && isSigMismatch && allowReinstallOnSignatureMismatch && packageName.isNotBlank()) {
-                Log.w(TAG, "Signature mismatch detected for $packageName. Performing data backup and fresh install...")
-
-                val dataDir = File("/sdcard/Android/data/$packageName")
-                val dataBak = File("/sdcard/Android/data/${packageName}.kaos_bak")
-                val obbDir = File("/sdcard/Android/obb/$packageName")
-                val obbBak = File("/sdcard/Android/obb/${packageName}.kaos_bak")
-
-                try {
-                    if (dataDir.exists()) dataDir.renameTo(dataBak)
-                    if (obbDir.exists()) obbDir.renameTo(obbBak)
-
-                    // Uninstall previous package
-                    val uninstRes = executeCommand(listOf("pm", "uninstall", "--user", "0", packageName))
-                    Log.i(TAG, "pm uninstall exit: ${uninstRes.exitCode}, out: ${uninstRes.stdout}")
-
-                    // Re-attempt install
-                    result = if (stagedSplits.isEmpty()) {
-                        installSingleApk(stagedBase)
-                    } else {
-                        installSplitApks(stagedBase, stagedSplits)
-                    }
-                } finally {
-                    // Restore backup
-                    if (dataBak.exists()) {
-                        if (dataDir.exists()) dataDir.deleteRecursively()
-                        dataBak.renameTo(dataDir)
-                    }
-                    if (obbBak.exists()) {
-                        if (obbDir.exists()) obbDir.deleteRecursively()
-                        obbBak.renameTo(obbDir)
-                    }
-                }
+                result.combinedOutput.contains("signatures do not match", ignoreCase = true)
+            if (!result.isSuccess && isSigMismatch) {
+                Log.e(TAG, "Signature mismatch for $packageName. Refusing destructive uninstall/reinstall; original app and its private data are preserved.")
             }
 
             return if (result.isSuccess) {
