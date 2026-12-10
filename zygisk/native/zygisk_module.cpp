@@ -144,6 +144,10 @@ bool copy_driver_for_app(const std::string &src, const std::string &app_data, ui
     if (lstat(app_data.c_str(), &base) != 0 || !S_ISDIR(base.st_mode)) return false;
     const std::string files = app_data + "/files";
     const std::string target = files + "/nyawitersmbg";
+    if (mkdir(files.c_str(), 0700) != 0 && errno != EEXIST) return false;
+    struct stat fs{};
+    if (lstat(files.c_str(), &fs) != 0 || !S_ISDIR(fs.st_mode)) return false;
+    if (chown(files.c_str(), uid, gid) != 0 || chmod(files.c_str(), 0700) != 0) return false;
     if (mkdir(target.c_str(), 0700) != 0 && errno != EEXIST) return false;
     struct stat ds{};
     if (lstat(target.c_str(), &ds) != 0 || !S_ISDIR(ds.st_mode)) return false;
