@@ -156,6 +156,7 @@ object DriverArtifactScanner {
                     is JsonObject -> node.forEach { (key, value) -> visit(if (prefix.isEmpty()) key else "$prefix.$key", value) }
                     is JsonArray -> node.forEachIndexed { index, value -> visit("$prefix[$index]", value) }
                     is JsonPrimitive -> out["$path:$prefix"] = node.content.take(512)
+                    else -> Unit
                 }
             }
             visit("", root)
