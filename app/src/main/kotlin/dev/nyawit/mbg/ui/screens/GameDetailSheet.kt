@@ -1,6 +1,7 @@
 package dev.nyawit.mbg.ui.screens
 
 import android.graphics.drawable.BitmapDrawable
+import android.os.Build
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -32,6 +33,7 @@ import dev.nyawit.mbg.domain.GameApp
 import dev.nyawit.mbg.drivers.AdrenoGpu
 import dev.nyawit.mbg.drivers.CompatibilityStatus
 import dev.nyawit.mbg.drivers.DriverMetadata
+import dev.nyawit.mbg.drivers.UniversalGpuDetector
 import dev.nyawit.mbg.privileged.PrivilegedClient
 import dev.nyawit.mbg.ui.components.GpuSupportBadges
 import dev.nyawit.mbg.ui.components.SimpleBadge
@@ -116,9 +118,20 @@ fun GameDetailSheet(
         }
     }
 
-    val compatibleDrivers = remember(availableDrivers, detectedGpu) {
+    val universalGpu = remember(detectedGpu.rawRenderer, detectedGpu.socModel) {
+        UniversalGpuDetector.detect(detectedGpu.rawRenderer, Build.MANUFACTURER, Build.HARDWARE, detectedGpu.socModel)
+    }
+    fun compatibility(driver: DriverMetadata): CompatibilityStatus {
+        return if (driver.artifactInventory.detectedAbis.isNotEmpty()) {
+            driver.gpuSupport.isCompatibleWith(universalGpu, driver.artifactInventory, Build.SUPPORTED_ABIS.toList())
+        } else {
+            driver.gpuSupport.isCompatibleWith(universalGpu)
+        }
+    }
+
+    val compatibleDrivers = remember(availableDrivers, universalGpu) {
         availableDrivers.filter {
-            it.gpuSupport.isCompatibleWith(detectedGpu) != CompatibilityStatus.INCOMPATIBLE
+            compatibility(it) != CompatibilityStatus.INCOMPATIBLE
         }.sortedBy {
             when (it.gpuSupport.isCompatibleWith(detectedGpu)) {
                 CompatibilityStatus.COMPATIBLE -> 0
@@ -129,7 +142,7 @@ fun GameDetailSheet(
         }
     }
 
-    val hiddenIncompatibleCount = remember(availableDrivers, detectedGpu) {
+    val hiddenIncompatibleCount = remember(availableDrivers, universalGpu) {
         availableDrivers.count {
             it.gpuSupport.isCompatibleWith(detectedGpu) == CompatibilityStatus.INCOMPATIBLE
         }
