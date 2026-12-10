@@ -5,6 +5,7 @@
 #include <elf.h>
 #include <fcntl.h>
 #include <link.h>
+#include <dlfcn.h>
 #include <sys/stat.h>
 #include <sys/socket.h>
 #include <unistd.h>
