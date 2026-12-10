@@ -53,6 +53,9 @@ public class TurnipAppComponentFactory extends AppComponentFactory {
             return;
         }
 
+        // Preserve the target application's original component factory before failing closed.
+        resolveOriginalFactory(aInfo);
+
         // Fail closed before extracting or loading any custom graphics library.
         // The original Android AppComponentFactory remains responsible for app startup.
         Log.w(TAG, "Custom graphics injection is disabled until a verified, isolated Vulkan loader is available.");
