@@ -2,9 +2,15 @@ package dev.nyawit.mbg.privileged
 
 import android.content.Context
 import android.util.Log
+import android.os.Build
+import android.util.Base64
+import org.json.JSONObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.zip.ZipFile
 
 data class RootStatus(
     val isRootAvailable: Boolean,
@@ -234,23 +240,155 @@ class RootDriverManager(
         driverZip: File,
         libraryNameHint: String,
         configJson: String,
-    ): Result<CarrierInfo> = withContext(Dispatchers.IO) {
-        Result.failure(
-            UnsupportedOperationException(
-                "Root driver apply is disabled until carrier backups, isolated overlays, and verified rollback are implemented."
-            )
-        )
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        var extracted: File? = null
+        try {
+            require(packageName.matches(Regex("[A-Za-z0-9_.]{1,255}"))) { "Invalid target package name." }
+            require(Build.SUPPORTED_ABIS.contains("arm64-v8a")) {
+                "The current Zygisk Vulkan loader payload supports arm64-v8a only."
+            }
+            require(driverZip.isFile && driverZip.length() > 0L) { "Driver archive is missing or empty." }
+
+            val config = JSONObject(configJson)
+            val expectedDir = "$KAOS_ROOT_DIR/drivers/$packageName"
+            val driverDir = config.getString("driverDir")
+            val driverName = config.getString("driverName")
+            require(driverDir == expectedDir) { "Driver configuration directory does not match the target package." }
+            require(driverName.matches(Regex("[A-Za-z0-9_.+-]{1,255}\\.so"))) {
+                "Driver library name is not a valid shared-library soname."
+            }
+
+            extracted = extractDriverLibrary(driverZip, driverName, libraryNameHint)
+            validateArm64Elf(extracted!!)
+
+            val stamp = System.currentTimeMillis()
+            val stageDir = "$KAOS_ROOT_DIR/staging/$packageName-$stamp"
+            val activeDir = expectedDir
+            val backupDir = "$KAOS_ROOT_DIR/backups/$packageName/$stamp"
+            val encodedConfig = Base64.encodeToString(configJson.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+            val sourcePath = extracted!!.absolutePath
+            val script = """
+                set -eu
+                ROOT='§KAOS_ROOT_DIR'
+                STAGE='§stageDir'
+                ACTIVE='§activeDir'
+                BACKUP='§backupDir'
+                mkdir -p "§ROOT/staging" "§ROOT/backups/$packageName"
+                rm -rf "§STAGE"
+                mkdir -p "§STAGE"
+                cp '$sourcePath' "§STAGE/$driverName"
+                printf '%s' '$encodedConfig' | base64 -d > "§STAGE/driver.json"
+                chown -R 0:0 "§STAGE"
+                chmod 0700 "§STAGE"
+                chmod 0644 "§STAGE/$driverName" "§STAGE/driver.json"
+                HAD_OLD=0
+                if [ -d "§ACTIVE" ]; then
+                    mv "§ACTIVE" "§BACKUP"
+                    HAD_OLD=1
+                fi
+                if ! mv "§STAGE" "§ACTIVE"; then
+                    if [ "§HAD_OLD" = 1 ]; then mv "§BACKUP" "§ACTIVE"; fi
+                    exit 1
+                fi
+                test -s "§ACTIVE/$driverName"
+                test -s "§ACTIVE/driver.json"
+                am force-stop '$packageName' >/dev/null 2>&1 || true
+                echo "APPLIED:§ACTIVE/$driverName"
+            """.replace("§", "\${'$'}").trimIndent()
+            val applied = execRoot(script)
+            if (!applied.isSuccess || !applied.stdout.contains("APPLIED:")) {
+                throw IllegalStateException("Root Zygisk driver staging failed: " + applied.combined)
+            }
+            Log.i(TAG, "Per-app Zygisk Vulkan driver staged for $packageName: $driverName")
+            Result.success(Unit)
+        } catch (error: Exception) {
+            Log.e(TAG, "Per-app Root driver apply failed for $packageName", error)
+            Result.failure(error)
+        } finally {
+            extracted?.delete()
+        }
     }
 
-    /**
-     * Removes the per-app Root driver override for [packageName] and restores stock driver behavior.
-     */
+    private fun extractDriverLibrary(archive: File, driverName: String, hint: String): File {
+        val hintName = File(hint).name
+        val selectedName = ZipFile(archive).use { zip ->
+            val entries = zip.entries().asSequence()
+                .filter { !it.isDirectory && it.name.substringAfterLast('/').endsWith(".so", true) }
+                .toList()
+            require(entries.isNotEmpty()) { "No native shared libraries were found in the driver archive." }
+            (entries.firstOrNull { it.name.substringAfterLast('/') == driverName }
+                ?: entries.firstOrNull { it.name.substringAfterLast('/') == hintName }
+                ?: entries.singleOrNull()
+                ?: throw IllegalArgumentException("Driver archive contains multiple .so files and none matches the configured library name.")).name
+        }
+        val output = File(context.cacheDir, "nyawitersmbg-${System.currentTimeMillis()}-$driverName")
+        ZipFile(archive).use { zip ->
+            val entry = zip.getEntry(selectedName) ?: error("Selected driver library disappeared from the archive.")
+            require(entry.size in 1..(512L * 1024L * 1024L)) { "Driver library size is outside the supported limit." }
+            zip.getInputStream(entry).use { input ->
+                output.outputStream().use { out ->
+                    val buffer = ByteArray(64 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        total += count
+                        require(total <= 512L * 1024L * 1024L) { "Driver library expands beyond the supported size limit." }
+                        out.write(buffer, 0, count)
+                    }
+                    require(total > 0L) { "Extracted driver library is empty." }
+                }
+            }
+        }
+        return output
+    }
+
+    private fun validateArm64Elf(file: File) {
+        val header = file.inputStream().use { it.readNBytes(64) }
+        require(header.size == 64 &&
+            header[0] == 0x7f.toByte() && header[1] == 'E'.code.toByte() &&
+            header[2] == 'L'.code.toByte() && header[3] == 'F'.code.toByte() &&
+            header[4] == 2.toByte() && header[5] == 1.toByte()) {
+            "Selected driver is not a little-endian ELF64 library."
+        }
+        val elf = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN)
+        require((elf.getShort(16).toInt() and 0xffff) == 3 &&
+            (elf.getShort(18).toInt() and 0xffff) == 183) {
+            "Selected driver is not an AArch64 ET_DYN shared library."
+        }
+    }
+
     suspend fun removeRootDriver(packageName: String): Result<Unit> = withContext(Dispatchers.IO) {
-        Result.failure(
-            UnsupportedOperationException(
-                "Root driver removal is disabled because the previous carrier mutation path cannot guarantee restoration of unrelated system files."
-            )
-        )
+        try {
+            require(packageName.matches(Regex("[A-Za-z0-9_.]{1,255}"))) { "Invalid target package name." }
+            val active = "$KAOS_ROOT_DIR/drivers/$packageName"
+            val backups = "$KAOS_ROOT_DIR/backups/$packageName"
+            val script = """
+                set -eu
+                ACTIVE='§active'
+                BACKUPS='§backups'
+                if [ -d "§BACKUPS" ]; then
+                    LATEST=§(ls -1d "§BACKUPS"/* 2>/dev/null | sort | tail -n 1 || true)
+                else
+                    LATEST=''
+                fi
+                rm -rf "§ACTIVE"
+                if [ -n "§LATEST" ] && [ -d "§LATEST" ]; then
+                    mv "§LATEST" "§ACTIVE"
+                    echo "RESTORED:§ACTIVE"
+                else
+                    echo "REMOVED:§ACTIVE"
+                fi
+                am force-stop '$packageName' >/dev/null 2>&1 || true
+            """.replace("§", "\${'$'}").trimIndent()
+            val removed = execRoot(script)
+            if (!removed.isSuccess) throw IllegalStateException("Root driver removal failed: " + removed.combined)
+            Log.i(TAG, "Per-app Zygisk driver removed/restored for $packageName")
+            Result.success(Unit)
+        } catch (error: Exception) {
+            Log.e(TAG, "Per-app Root driver removal failed for $packageName", error)
+            Result.failure(error)
+        }
     }
 
     suspend fun getOptedInRootPackages(): Set<String> = withContext(Dispatchers.IO) {
@@ -270,6 +408,10 @@ class RootDriverManager(
     }
 
         suspend fun getDriverConfigRoot(packageName: String): String = withContext(Dispatchers.IO) {
+        val rootConfig = execRoot("cat '$KAOS_ROOT_DIR/drivers/$packageName/driver.json' 2>/dev/null")
+        if (rootConfig.isSuccess && rootConfig.stdout.isNotBlank()) {
+            return@withContext rootConfig.stdout
+        }
         val localDownloadCfg = File("/sdcard/Download/NyawitersMBG/configs/$packageName.json")
         if (localDownloadCfg.exists() && localDownloadCfg.canRead()) {
             return@withContext localDownloadCfg.readText()
