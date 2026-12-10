@@ -10,6 +10,8 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.FileOutputStream
 import java.util.zip.ZipFile
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 class DriverManager(private val context: Context) {
 
@@ -22,16 +24,31 @@ class DriverManager(private val context: Context) {
 
     suspend fun importDriverFromUri(uri: Uri, fileName: String): Result<DriverMetadata> = withContext(Dispatchers.IO) {
         try {
-            val destFile = File(storageDir, fileName)
+            val sourceName = File(fileName).name
+            val isStandaloneLibrary = sourceName.endsWith(".so", ignoreCase = true)
+            if (!isStandaloneLibrary && !sourceName.endsWith(".zip", ignoreCase = true)) {
+                return@withContext Result.failure(IllegalArgumentException("Choose a driver ZIP archive or a native .so library."))
+            }
+            val archiveName = if (isStandaloneLibrary) "${sourceName.substringBeforeLast('.')} - imported.zip".replace(" ", "_") else sourceName
+            val destFile = File(storageDir, archiveName)
             context.contentResolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(destFile).use { output ->
-                    input.copyTo(output)
+                if (isStandaloneLibrary) {
+                    ZipOutputStream(FileOutputStream(destFile)).use { zip ->
+                        zip.putNextEntry(ZipEntry(sourceName))
+                        input.copyTo(zip)
+                        zip.closeEntry()
+                        zip.putNextEntry(ZipEntry("meta.json"))
+                        zip.write("""{"name":"${sourceName.substringBeforeLast('.')}","libraryName":"$sourceName","description":"Imported standalone native Vulkan library"}""".toByteArray())
+                        zip.closeEntry()
+                    }
+                } else {
+                    FileOutputStream(destFile).use { output -> input.copyTo(output) }
                 }
             } ?: return@withContext Result.failure(IllegalStateException("Cannot open input stream for URI: $uri"))
 
-            var libName = "libvulkan_freedreno.so"
+            var libName = if (isStandaloneLibrary) sourceName else "libvulkan_freedreno.so"
             var metaDesc = ""
-            var metaName = fileName
+            var metaName = if (isStandaloneLibrary) sourceName.substringBeforeLast('.') else archiveName
             var metaVersion = "custom"
             try {
                 ZipFile(destFile).use { zip ->
@@ -68,13 +85,13 @@ class DriverManager(private val context: Context) {
             )
 
             val meta = DriverMetadata(
-                id = fileName.substringBeforeLast("."),
+                id = destFile.nameWithoutExtension,
                 name = metaName,
                 version = metaVersion,
                 author = "User Imported",
                 description = metaDesc,
                 downloadUrl = "",
-                fileName = fileName,
+                fileName = destFile.name,
                 fileSize = destFile.length(),
                 libraryName = libName,
                 gpuSupport = gpuSupport,
