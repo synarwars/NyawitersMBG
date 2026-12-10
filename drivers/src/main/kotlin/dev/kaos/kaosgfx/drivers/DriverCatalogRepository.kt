@@ -162,73 +162,69 @@ class DriverCatalogRepository(private val context: Context) {
     }
 
     suspend fun fetchReleasesForSource(source: DriverSource): List<DriverMetadata> = withContext(Dispatchers.IO) {
-        val url = "https://api.github.com/repos/${source.repoOwner}/${source.repoName}/releases"
-        val request = Request.Builder()
-            .url(url)
-            .header("User-Agent", USER_AGENT)
-            .header("Accept", "application/vnd.github.v3+json")
-            .build()
-
-        val response = client.newCall(request).execute()
-        if (!response.isSuccessful) {
-            Log.w(TAG, "GitHub API returned ${response.code} for ${source.repoName}")
-            return@withContext emptyList()
-        }
-
-        val bodyString = response.body?.string() ?: return@withContext emptyList()
-        val releasesArray = json.parseToJsonElement(bodyString).jsonArray
-
+        val baseUrl = "https://api.github.com/repos/${source.repoOwner}/${source.repoName}/releases"
         val drivers = mutableListOf<DriverMetadata>()
-        for (releaseElement in releasesArray) {
-            val releaseObj = releaseElement.jsonObject
-            val releaseName = releaseObj["name"]?.jsonPrimitive?.contentOrNull
-                ?: releaseObj["tag_name"]?.jsonPrimitive?.content ?: "Release"
-            val tagName = releaseObj["tag_name"]?.jsonPrimitive?.content ?: ""
-            val bodyText = releaseObj["body"]?.jsonPrimitive?.contentOrNull ?: ""
-            val publishedAt = releaseObj["published_at"]?.jsonPrimitive?.contentOrNull ?: ""
-
-            val assetsArray = releaseObj["assets"]?.jsonArray ?: continue
-            val siblingAssetNames = assetsArray.mapNotNull { el ->
-                el.jsonObject["name"]?.jsonPrimitive?.contentOrNull?.takeIf {
-                    it.endsWith(".zip", ignoreCase = true)
-                }
+        var page = 1
+        while (page <= 3) {
+            val request = Request.Builder()
+                .url("$baseUrl?per_page=100&page=$page")
+                .header("User-Agent", USER_AGENT)
+                .header("Accept", "application/vnd.github.v3+json")
+                .build()
+            val response = client.newCall(request).execute()
+            if (!response.isSuccessful) {
+                Log.w(TAG, "GitHub API returned ${response.code} for ${source.repoName} page $page")
+                response.close()
+                if (page == 1) return@withContext emptyList()
+                break
             }
-            for (assetElement in assetsArray) {
-                val assetObj = assetElement.jsonObject
-                val fileName = assetObj["name"]?.jsonPrimitive?.content ?: continue
-                val downloadUrl = assetObj["browser_download_url"]?.jsonPrimitive?.content ?: continue
-                val size = assetObj["size"]?.jsonPrimitive?.longOrNull ?: 0L
+            val bodyString = response.body?.string()
+            response.close()
+            if (bodyString.isNullOrBlank()) break
+            val releasesArray = json.parseToJsonElement(bodyString).jsonArray
+            if (releasesArray.isEmpty()) break
 
-                // Only consider .zip archives
-                if (!fileName.endsWith(".zip", ignoreCase = true)) continue
-
-                val id = "${source.id}_${tagName}_${fileName.substringBeforeLast(".")}"
-                    .replace("[^a-zA-Z0-9._-]".toRegex(), "_")
-
-                // Infer libraryName based on filename or repo type
-                val inferredLibName = if (fileName.contains("adreno", ignoreCase = true) && !fileName.contains("turnip", ignoreCase = true)) {
-                    "vkgsl.so"
-                } else {
-                    "libvulkan_freedreno.so"
+            for (releaseElement in releasesArray) {
+                val releaseObj = releaseElement.jsonObject
+                val releaseName = releaseObj["name"]?.jsonPrimitive?.contentOrNull
+                    ?: releaseObj["tag_name"]?.jsonPrimitive?.content ?: "Release"
+                val tagName = releaseObj["tag_name"]?.jsonPrimitive?.content ?: ""
+                val bodyText = releaseObj["body"]?.jsonPrimitive?.contentOrNull ?: ""
+                val publishedAt = releaseObj["published_at"]?.jsonPrimitive?.contentOrNull ?: ""
+                val assetsArray = releaseObj["assets"]?.jsonArray ?: continue
+                val acceptedArchive = { name: String ->
+                    listOf(".zip", ".adpkg", ".apk").any { name.endsWith(it, ignoreCase = true) }
                 }
-
-                val gpuSupport = GpuSupportParser.parse(
-                    assetName = fileName,
-                    releaseName = releaseName,
-                    tagName = tagName,
-                    bodyText = bodyText,
-                    sourceRepo = "${source.repoOwner}/${source.repoName}",
-                    siblingAssetNames = siblingAssetNames
-                )
-                val driverType = GpuSupportParser.inferDriverType(
-                    assetName = fileName,
-                    releaseName = releaseName,
-                    bodyText = bodyText,
-                    libraryName = inferredLibName
-                )
-
-                drivers.add(
-                    DriverMetadata(
+                val siblingAssetNames = assetsArray.mapNotNull { element ->
+                    element.jsonObject["name"]?.jsonPrimitive?.contentOrNull?.takeIf(acceptedArchive)
+                }
+                for (assetElement in assetsArray) {
+                    val assetObj = assetElement.jsonObject
+                    val fileName = assetObj["name"]?.jsonPrimitive?.content ?: continue
+                    if (!acceptedArchive(fileName)) continue
+                    val downloadUrl = assetObj["browser_download_url"]?.jsonPrimitive?.content ?: continue
+                    val size = assetObj["size"]?.jsonPrimitive?.longOrNull ?: 0L
+                    val id = "${source.id}_${tagName}_${fileName.substringBeforeLast(".")}"
+                        .replace("[^a-zA-Z0-9._-]".toRegex(), "_")
+                    val inferredLibName = if (
+                        fileName.contains("adreno", ignoreCase = true) &&
+                        !fileName.contains("turnip", ignoreCase = true)
+                    ) "vkgsl.so" else "libvulkan_freedreno.so"
+                    val gpuSupport = GpuSupportParser.parse(
+                        assetName = fileName,
+                        releaseName = releaseName,
+                        tagName = tagName,
+                        bodyText = bodyText,
+                        sourceRepo = "${source.repoOwner}/${source.repoName}",
+                        siblingAssetNames = siblingAssetNames
+                    )
+                    val driverType = GpuSupportParser.inferDriverType(
+                        assetName = fileName,
+                        releaseName = releaseName,
+                        bodyText = bodyText,
+                        libraryName = inferredLibName
+                    )
+                    drivers += DriverMetadata(
                         id = id,
                         name = "$releaseName - $fileName",
                         version = tagName,
@@ -243,15 +239,17 @@ class DriverCatalogRepository(private val context: Context) {
                         gpuSupport = gpuSupport,
                         driverType = driverType
                     )
-                )
+                }
             }
+            if (releasesArray.size < 100) break
+            page++
         }
         drivers
     }
 
     fun markInstalledDrivers(drivers: List<DriverMetadata>) {
         val dir = storageDir
-        val installedFiles = dir.listFiles { _, name -> name.endsWith(".zip", ignoreCase = true) } ?: emptyArray()
+        val installedFiles = dir.listFiles { _, name -> listOf(".zip", ".adpkg", ".apk").any { name.endsWith(it, ignoreCase = true) } } ?: emptyArray()
         val installedMap = installedFiles.associateBy { it.name.lowercase() }
 
         for (driver in drivers) {
@@ -265,6 +263,18 @@ class DriverCatalogRepository(private val context: Context) {
             if (localZip != null && localZip.exists()) {
                 driver.isInstalled = true
                 driver.localPath = localZip.absolutePath
+                driver.artifactInventory = DriverArtifactScanner.scan(localZip)
+                val discoveredLibrary = driver.artifactInventory.metadataFields.entries
+                    .firstOrNull { it.key.substringAfterLast(':').substringAfterLast('.').equals("libraryName", true) }
+                    ?.value?.trim()
+                if (!discoveredLibrary.isNullOrBlank()) driver.libraryName = discoveredLibrary
+                driver.gpuSupport = GpuSupportParser.parse(
+                    assetName = driver.fileName,
+                    releaseName = driver.name,
+                    tagName = driver.version,
+                    bodyText = driver.description + " " + driver.artifactInventory.metadataFields.values.joinToString(" ") + " " + driver.artifactInventory.textContents.values.joinToString(" "),
+                    sourceRepo = driver.sourceRepo
+                )
             } else {
                 driver.isInstalled = false
                 driver.localPath = null
@@ -274,7 +284,7 @@ class DriverCatalogRepository(private val context: Context) {
 
     fun getInstalledDrivers(): List<DriverMetadata> {
         val list = mutableListOf<DriverMetadata>()
-        val files = storageDir.listFiles { _, name -> name.endsWith(".zip", ignoreCase = true) } ?: return emptyList()
+        val files = storageDir.listFiles { _, name -> listOf(".zip", ".adpkg", ".apk").any { name.endsWith(it, ignoreCase = true) } } ?: return emptyList()
         for (file in files) {
             val id = file.nameWithoutExtension
             var metaName = file.name
@@ -297,11 +307,24 @@ class DriverCatalogRepository(private val context: Context) {
                 }
             } catch (_: Exception) {
             }
+            val inventory = DriverArtifactScanner.scan(file)
+            fun metadataValue(field: String): String? = inventory.metadataFields.entries
+                .asSequence()
+                .filter { it.key.substringAfterLast(':').substringAfterLast('.').equals(field, true) }
+                .sortedBy { if (it.key.startsWith("meta.json:", true)) 0 else 1 }
+                .map { it.value.trim() }
+                .firstOrNull { it.isNotBlank() }
+
+            metadataValue("name")?.let { metaName = it }
+            metadataValue("description")?.let { metaDesc = it }
+            metadataValue("driverVersion")?.let { metaVersion = it }
+            metadataValue("author")?.let { metaAuthor = it }
+            metadataValue("libraryName")?.let { metaLib = it }
             val support = GpuSupportParser.parse(
                 assetName = file.name,
                 releaseName = metaName,
                 tagName = metaVersion,
-                bodyText = metaDesc
+                bodyText = metaDesc + " " + inventory.metadataFields.values.joinToString(" ") + " " + inventory.textContents.values.joinToString(" ")
             )
             val driverType = GpuSupportParser.inferDriverType(
                 assetName = file.name,
@@ -323,7 +346,8 @@ class DriverCatalogRepository(private val context: Context) {
                     gpuSupport = support,
                     driverType = driverType,
                     isInstalled = true,
-                    localPath = file.absolutePath
+                    localPath = file.absolutePath,
+                    artifactInventory = inventory
                 )
             )
         }

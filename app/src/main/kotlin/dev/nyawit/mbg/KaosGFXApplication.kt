@@ -4,8 +4,6 @@ import android.app.Application
 import dev.nyawit.mbg.drivers.DriverCatalogRepository
 import dev.nyawit.mbg.drivers.DriverDownloader
 import dev.nyawit.mbg.drivers.DriverManager
-import dev.nyawit.mbg.patcher.ApkPatcherEngine
-import dev.nyawit.mbg.signing.SigningKeyManager
 import dev.nyawit.mbg.privileged.PrivilegedClient
 
 class NyawitersMBGApplication : Application() {
@@ -18,10 +16,6 @@ class NyawitersMBGApplication : Application() {
         private set
     lateinit var privilegedClient: PrivilegedClient
         private set
-    lateinit var patcherEngine: ApkPatcherEngine
-        private set
-    lateinit var signingKeyManager: SigningKeyManager
-        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -31,8 +25,6 @@ class NyawitersMBGApplication : Application() {
         driverDownloader = DriverDownloader(this)
         driverManager = DriverManager(this)
         privilegedClient = PrivilegedClient(this)
-        patcherEngine = ApkPatcherEngine()
-        signingKeyManager = SigningKeyManager(this)
     }
 
     companion object {

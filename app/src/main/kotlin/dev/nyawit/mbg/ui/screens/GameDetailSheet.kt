@@ -1,6 +1,7 @@
 package dev.nyawit.mbg.ui.screens
 
 import android.graphics.drawable.BitmapDrawable
+import android.os.Build
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -32,6 +33,7 @@ import dev.nyawit.mbg.domain.GameApp
 import dev.nyawit.mbg.drivers.AdrenoGpu
 import dev.nyawit.mbg.drivers.CompatibilityStatus
 import dev.nyawit.mbg.drivers.DriverMetadata
+import dev.nyawit.mbg.drivers.UniversalGpuDetector
 import dev.nyawit.mbg.privileged.PrivilegedClient
 import dev.nyawit.mbg.ui.components.GpuSupportBadges
 import dev.nyawit.mbg.ui.components.SimpleBadge
@@ -60,7 +62,7 @@ fun GameDetailSheet(
     isRootMode: Boolean = false,
     privilegedClient: PrivilegedClient? = null,
     onDismiss: () -> Unit,
-    onPatchGame: (GameApp, DriverMetadata, Boolean) -> Unit,
+    onPatchGame: (GameApp, DriverMetadata) -> Unit,
     onUnpatchGame: (GameApp) -> Unit
 ) {
     // Read active staged driver config for this game
@@ -92,10 +94,9 @@ fun GameDetailSheet(
             val driverName = extractJsonField(json, "driverName")
             val driverId = extractJsonField(json, "driverId")
             val driverTitle = extractJsonField(json, "driverTitle")
-            val enableAngle = json.contains("\"enableAngle\": true")
             val mode = extractJsonField(json, "mode") ?: "patch"
             val carrier = extractJsonField(json, "carrierPackage") ?: ""
-            listOf(driverDir, driverName, driverId, driverTitle, if (enableAngle) "true" else "false", mode, carrier)
+            listOf(driverDir, driverName, driverId, driverTitle, mode, carrier)
         } else null
     }
 
@@ -117,9 +118,20 @@ fun GameDetailSheet(
         }
     }
 
-    val compatibleDrivers = remember(availableDrivers, detectedGpu) {
+    val universalGpu = remember(detectedGpu.rawRenderer, detectedGpu.socModel) {
+        UniversalGpuDetector.detect(detectedGpu.rawRenderer, Build.MANUFACTURER, Build.HARDWARE, detectedGpu.socModel)
+    }
+    fun compatibility(driver: DriverMetadata): CompatibilityStatus {
+        return if (driver.artifactInventory.detectedAbis.isNotEmpty()) {
+            driver.gpuSupport.isCompatibleWith(universalGpu, driver.artifactInventory, Build.SUPPORTED_ABIS.toList())
+        } else {
+            driver.gpuSupport.isCompatibleWith(universalGpu)
+        }
+    }
+
+    val compatibleDrivers = remember(availableDrivers, universalGpu) {
         availableDrivers.filter {
-            it.gpuSupport.isCompatibleWith(detectedGpu) != CompatibilityStatus.INCOMPATIBLE
+            compatibility(it) != CompatibilityStatus.INCOMPATIBLE
         }.sortedBy {
             when (it.gpuSupport.isCompatibleWith(detectedGpu)) {
                 CompatibilityStatus.COMPATIBLE -> 0
@@ -130,7 +142,7 @@ fun GameDetailSheet(
         }
     }
 
-    val hiddenIncompatibleCount = remember(availableDrivers, detectedGpu) {
+    val hiddenIncompatibleCount = remember(availableDrivers, universalGpu) {
         availableDrivers.count {
             it.gpuSupport.isCompatibleWith(detectedGpu) == CompatibilityStatus.INCOMPATIBLE
         }
@@ -156,10 +168,8 @@ fun GameDetailSheet(
         }
     }
 
-    var enableAngle by remember(activeConfig) {
-        mutableStateOf(activeConfig?.getOrNull(4) == "true")
-    }
     var driverSearchQuery by rememberSaveable { mutableStateOf("") }
+    var showDriverVersionOverlay by rememberSaveable { mutableStateOf(true) }
 
     val filteredDrivers = remember(availableDrivers, compatibleDrivers, showIncompatibleDrivers, driverSearchQuery) {
         val baseList = if (showIncompatibleDrivers) availableDrivers else compatibleDrivers
@@ -179,8 +189,8 @@ fun GameDetailSheet(
     val scope = rememberCoroutineScope()
 
     // Poll live PID if custom driver is active
-    LaunchedEffect(game.packageName, game.hasCustomDriver) {
-        if (game.hasCustomDriver && privilegedClient != null) {
+    LaunchedEffect(game.packageName, game.hasCustomDriver, game.isRootActive) {
+        if ((game.hasCustomDriver || game.isRootActive) && privilegedClient != null) {
             val res = privilegedClient.getPackageProcessId(game.packageName)
             livePid = res.getOrNull()
         }
@@ -195,6 +205,26 @@ fun GameDetailSheet(
             val pidRes = privilegedClient.getPackageProcessId(game.packageName)
             livePid = pidRes.getOrNull()
             isLogLoading = false
+        }
+    }
+    val zygiskRuntimeStatus = when {
+        logContent.contains("Per-app Vulkan loader hook active for ${game.packageName}") -> "Loaded"
+        logContent.contains("Per-app Vulkan loader hook failed for ${game.packageName}") ||
+            logContent.contains("Per-app driver preparation failed for ${game.packageName}") ||
+            logContent.contains("No valid per-app Vulkan driver could be prepared for ${game.packageName}") ||
+            logContent.contains("Root companion unavailable for ${game.packageName}") -> "Failed"
+        game.isRootActive -> "Staged — not confirmed"
+        else -> "Not active"
+    }
+    val zygiskStatusColor = when (zygiskRuntimeStatus) {
+        "Loaded" -> PrimaryNeon
+        "Failed" -> ErrorRed
+        else -> WarningOrange
+    }
+
+    LaunchedEffect(game.packageName, game.hasCustomDriver, game.isRootActive) {
+        if ((game.hasCustomDriver || game.isRootActive) && privilegedClient != null) {
+            refreshLogs()
         }
     }
 
@@ -287,8 +317,21 @@ fun GameDetailSheet(
                 }
             } else {
                 // Live Pipeline Status Card (if Patched or Root Active)
-                if (game.hasCustomDriver) {
-                    val activeCarrier = activeConfig?.getOrNull(6).orEmpty()
+                if (game.hasCustomDriver || game.isRootActive) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Driver Version Overlay", fontWeight = FontWeight.SemiBold, color = TextPrimary, fontSize = 13.sp)
+                            Text("Show patch target and runtime status", color = TextSecondary, fontSize = 11.sp)
+                        }
+                        Switch(
+                            checked = showDriverVersionOverlay,
+                            onCheckedChange = { showDriverVersionOverlay = it }
+                        )
+                    }
+                    if (showDriverVersionOverlay) {
                     Card(
                         shape = RoundedCornerShape(12.dp),
                         colors = CardDefaults.cardColors(containerColor = SurfaceVariantDark),
@@ -302,7 +345,7 @@ fun GameDetailSheet(
                                 Icon(Icons.Default.CheckCircle, contentDescription = null, tint = PrimaryNeon, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = if (game.isRootActive) "Root Zero-Patch Pipeline Active" else "Custom Driver Pipeline Active",
+                                    text = "Per-App Vulkan Driver Runtime",
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 14.sp,
                                     color = PrimaryNeon
@@ -317,10 +360,22 @@ fun GameDetailSheet(
 
                             Spacer(modifier = Modifier.height(10.dp))
                             Text(
-                                text = if (game.isRootActive) {
-                                    "Bootstrap: GraphicsEnvironment Carrier (${activeCarrier.ifBlank { "ro.gfx.driver.0" }})\nEngine: Native Linker Namespace Unload + Custom Vulkan HAL (Zero APK Patch)"
-                                } else {
-                                    "Bootstrap: TurnipAppComponentFactory (Injected)\nEngine: libadrenotools + In-process PLT Interceptor"
+                                text = "Patch target: ${activeDriver?.name ?: activeConfig?.getOrNull(3)?.takeIf { it.isNotBlank() } ?: "Unknown driver"}",
+                                fontSize = 12.sp,
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = "Driver version: ${activeDriver?.version ?: "Unknown"} (package metadata; runtime not verified)",
+                                fontSize = 11.sp,
+                                color = TextSecondary
+                            )
+                            SimpleBadge(text = "Zygisk: $zygiskRuntimeStatus", color = zygiskStatusColor)
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = when (zygiskRuntimeStatus) {
+                                    "Loaded" -> "Zygisk confirmed the custom Vulkan loader hook in this app process. Native GLES and HWUI remain system-managed."
+                                    "Failed" -> "Zygisk reported a driver preparation or loader failure. The stock Android Vulkan loader remains available."
+                                    else -> "The per-app driver is staged. Runtime loading is not confirmed until the game starts and Zygisk reports success."
                                 },
                                 fontSize = 12.sp,
                                 color = TextSecondary,
@@ -343,50 +398,37 @@ fun GameDetailSheet(
                             }
                         }
                     }
+                    }
 
                     Spacer(modifier = Modifier.height(16.dp))
-                }
-
-                // ANGLE GLES Toggle
-                Card(
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = SurfaceVariantDark),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Enable ANGLE for OpenGL ES", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = TextPrimary)
-                            Text("Translates OpenGL ES calls to Vulkan through ANGLE runtime (Native Adreno GLES used by default).", fontSize = 12.sp, color = TextSecondary)
-                        }
-                        Switch(
-                            checked = enableAngle,
-                            onCheckedChange = { enableAngle = it },
-                            colors = SwitchDefaults.colors(checkedThumbColor = PrimaryNeon, checkedTrackColor = PrimaryBlue)
-                        )
-                    }
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))
 
                 // Action Buttons: Apply/Update & Restore
+                val patchCanBePrepared =
+                    isRootMode &&
+                    !game.hasCustomDriver &&
+                    !game.isRootActive &&
+                    selectedDriver != null &&
+                    Build.SUPPORTED_ABIS.any { it == "arm64-v8a" }
+
                 val buttonLabel = when {
-                    game.hasCustomDriver && isRootMode -> "Update Root Driver (Zero APK Patch)"
-                    game.hasCustomDriver -> "Update Custom Driver"
-                    isRootMode -> "Apply Driver (Root — Zero APK Patch)"
-                    else -> "Patch & Enable Custom Driver"
+                    game.hasCustomDriver || game.isRootActive -> "Driver Already Applied — Restore First"
+                    !isRootMode -> "Root Required for Zygisk Injection"
+                    selectedDriver == null -> "Select a Driver"
+                    Build.SUPPORTED_ABIS.none { it == "arm64-v8a" } -> "Zygisk Payload Not Available for This ABI"
+                    else -> "Apply Per-App Vulkan Driver"
                 }
 
                 Button(
                     onClick = {
                         val drv = selectedDriver
-                        if (drv != null) {
-                            onPatchGame(game, drv, enableAngle)
+                        if (drv != null && patchCanBePrepared) {
+                            onPatchGame(game, drv)
                         }
                     },
-                    enabled = selectedDriver != null && (!game.isDenylisted || isRootMode),
+                    enabled = patchCanBePrepared,
                     colors = ButtonDefaults.buttonColors(containerColor = PrimaryNeon),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
@@ -401,7 +443,13 @@ fun GameDetailSheet(
                     )
                 }
 
-                if (game.hasCustomDriver) {
+                Text(
+                    "Root execution (direct Root or Shizuku with granted shell su access) stages the selected Vulkan driver for this package through Zygisk. Shizuku without shell root remains available for supported shell and package operations, but Android does not allow it to inject a native library into another app process by itself. The target APK, native GLES driver and HWUI settings are not modified.",
+                    color = TextSecondary,
+                    fontSize = 12.sp
+                )
+
+                if (game.hasCustomDriver || game.isRootActive) {
                     Spacer(modifier = Modifier.height(10.dp))
                     OutlinedButton(
                         onClick = { onUnpatchGame(game) },
@@ -431,7 +479,7 @@ fun GameDetailSheet(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
-                                    text = "Active in App: ${activeDriver.name}",
+                                    text = "Configured Driver: ${activeDriver.name}",
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 13.sp,
                                     color = PrimaryNeon,
@@ -440,7 +488,7 @@ fun GameDetailSheet(
                                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                SimpleBadge(text = "Currently Active", color = PrimaryNeon)
+                                SimpleBadge(text = "Configured", color = PrimaryNeon)
                             }
                             Text(
                                 text = "Author: ${activeDriver.author} • Target: ${activeDriver.libraryName}",
@@ -493,6 +541,28 @@ fun GameDetailSheet(
                                 fontSize = 11.sp,
                                 color = TextSecondary
                             )
+                        }
+                        if (selectedDriver != null) {
+                            val inventory = selectedDriver!!.artifactInventory
+                            Text(
+                                text = "Archive scan: ${inventory.scannedFiles} files • ${inventory.jsonFiles.size} JSON • ${inventory.nativeLibraries.size} native libraries",
+                                fontSize = 11.sp,
+                                color = TextSecondary
+                            )
+                            if (inventory.detectedAbis.isNotEmpty()) {
+                                Text(
+                                    text = "ELF ABIs: ${inventory.detectedAbis.joinToString()}",
+                                    fontSize = 11.sp,
+                                    color = TextSecondary
+                                )
+                            }
+                            if (inventory.dependencies.isNotEmpty()) {
+                                Text(
+                                    text = "Native dependencies: ${inventory.dependencies.size}",
+                                    fontSize = 11.sp,
+                                    color = TextSecondary
+                                )
+                            }
                         }
                     }
                 }

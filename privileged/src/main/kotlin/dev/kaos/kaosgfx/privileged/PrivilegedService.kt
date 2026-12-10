@@ -20,7 +20,7 @@ class PrivilegedService : IPrivilegedService.Stub() {
     }
 
     override fun installPackage(baseApkPath: String, splitApkPaths: List<String>?): Int {
-        val resultStr = installPackageDetailed("", baseApkPath, splitApkPaths, true)
+        val resultStr = installPackageDetailed("", baseApkPath, splitApkPaths, false)
         return if (resultStr.isEmpty()) 0 else -1
     }
 
@@ -54,48 +54,16 @@ class PrivilegedService : IPrivilegedService.Stub() {
                 dest.absolutePath
             }
 
-            var result = if (stagedSplits.isEmpty()) {
+            val result = if (stagedSplits.isEmpty()) {
                 installSingleApk(stagedBase)
             } else {
                 installSplitApks(stagedBase, stagedSplits)
             }
 
             val isSigMismatch = result.combinedOutput.contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE", ignoreCase = true) ||
-                    result.combinedOutput.contains("signatures do not match", ignoreCase = true)
-
-            if (!result.isSuccess && isSigMismatch && allowReinstallOnSignatureMismatch && packageName.isNotBlank()) {
-                Log.w(TAG, "Signature mismatch detected for $packageName. Performing data backup and fresh install...")
-
-                val dataDir = File("/sdcard/Android/data/$packageName")
-                val dataBak = File("/sdcard/Android/data/${packageName}.kaos_bak")
-                val obbDir = File("/sdcard/Android/obb/$packageName")
-                val obbBak = File("/sdcard/Android/obb/${packageName}.kaos_bak")
-
-                try {
-                    if (dataDir.exists()) dataDir.renameTo(dataBak)
-                    if (obbDir.exists()) obbDir.renameTo(obbBak)
-
-                    // Uninstall previous package
-                    val uninstRes = executeCommand(listOf("pm", "uninstall", "--user", "0", packageName))
-                    Log.i(TAG, "pm uninstall exit: ${uninstRes.exitCode}, out: ${uninstRes.stdout}")
-
-                    // Re-attempt install
-                    result = if (stagedSplits.isEmpty()) {
-                        installSingleApk(stagedBase)
-                    } else {
-                        installSplitApks(stagedBase, stagedSplits)
-                    }
-                } finally {
-                    // Restore backup
-                    if (dataBak.exists()) {
-                        if (dataDir.exists()) dataDir.deleteRecursively()
-                        dataBak.renameTo(dataDir)
-                    }
-                    if (obbBak.exists()) {
-                        if (obbDir.exists()) obbDir.deleteRecursively()
-                        obbBak.renameTo(obbDir)
-                    }
-                }
+                result.combinedOutput.contains("signatures do not match", ignoreCase = true)
+            if (!result.isSuccess && isSigMismatch) {
+                Log.e(TAG, "Signature mismatch for $packageName. Refusing destructive uninstall/reinstall; original app and its private data are preserved.")
             }
 
             return if (result.isSuccess) {
@@ -208,28 +176,23 @@ class PrivilegedService : IPrivilegedService.Stub() {
         executeCommand(listOf("am", "force-stop", packageName))
     }
 
-    override fun setGlobalSetting(key: String, value: String?) {
-        Log.i(TAG, "setGlobalSetting: $key = $value")
-        if (value.isNullOrEmpty()) {
-            executeCommand(listOf("settings", "delete", "global", key))
-        } else {
-            executeCommand(listOf("settings", "put", "global", key, value))
-        }
-    }
-
-    override fun getGlobalSetting(key: String): String {
-        val res = executeCommand(listOf("settings", "get", "global", key))
-        val output = res.stdout.trim()
-        return if (output == "null") "" else output
-    }
-
     override fun stageDriverBundle(packageName: String, driverZipPath: String?, configJson: String): Boolean {
         return try {
             // Primary staging location: /data/local/tmp/nyawitersmbg/<packageName>
             // World-readable by any app process without requiring storage permissions
-            val stagingDir = File("/data/local/tmp/nyawitersmbg/$packageName")
-            if (!stagingDir.exists()) {
-                stagingDir.mkdirs()
+            require(packageName.matches(Regex("[A-Za-z0-9_.]+"))) {
+                "Invalid target package identifier."
+            }
+            require(configJson.toByteArray(Charsets.UTF_8).size <= 1024 * 1024) {
+                "Driver configuration exceeds the 1 MiB staging limit."
+            }
+            val stagingRoot = File("/data/local/tmp/nyawitersmbg")
+            val stagingDir = File(stagingRoot, packageName)
+            if (!stagingRoot.exists() && !stagingRoot.mkdirs()) {
+                throw IllegalStateException("Could not create driver staging root.")
+            }
+            if (!stagingDir.exists() && !stagingDir.mkdirs()) {
+                throw IllegalStateException("Could not create package driver staging directory.")
             }
 
             val configFile = File(stagingDir, "nyawitersmbg_driver_config.json")
@@ -248,9 +211,14 @@ class PrivilegedService : IPrivilegedService.Stub() {
                 Log.i(TAG, "No driver zip path provided for $packageName; using config-only routing.")
             }
 
-            // Ensure world-readability across UID and sandbox boundaries
-            executeCommand(listOf("chmod", "777", "/data/local/tmp/nyawitersmbg"))
-            executeCommand(listOf("chmod", "-R", "777", stagingDir.absolutePath))
+            // Target processes only need read/execute access to staged artifacts.
+            // Avoid world-writable directories and files.
+            executeCommand(listOf("chmod", "755", stagingRoot.absolutePath))
+            executeCommand(listOf("chmod", "755", stagingDir.absolutePath))
+            executeCommand(listOf("chmod", "644", configFile.absolutePath))
+            File(stagingDir, "driver.zip").takeIf { it.exists() }?.let {
+                executeCommand(listOf("chmod", "644", it.absolutePath))
+            }
 
             // Fallback staging location: /sdcard/Android/data/<packageName>/files/nyawitersmbg
             try {
@@ -262,7 +230,7 @@ class PrivilegedService : IPrivilegedService.Stub() {
                 if (!driverZipPath.isNullOrEmpty() && File(driverZipPath).exists()) {
                     File(driverZipPath).copyTo(File(fallbackDir, "driver.zip"), overwrite = true)
                 }
-                executeCommand(listOf("chmod", "-R", "777", fallbackDir.absolutePath))
+                // App-specific external-storage fallback is governed by Android scoped-storage permissions.
             } catch (ignored: Exception) {}
 
             Log.i(TAG, "Successfully staged driver bundle for $packageName at ${stagingDir.absolutePath}")

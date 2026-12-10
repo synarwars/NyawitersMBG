@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -18,7 +19,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.SportsEsports
-import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -47,7 +47,6 @@ import dev.nyawit.mbg.ui.screens.CatalogScreen
 import dev.nyawit.mbg.ui.screens.DiagnosticsScreen
 import dev.nyawit.mbg.ui.screens.GameDetailSheet
 import dev.nyawit.mbg.ui.screens.GamesScreen
-import dev.nyawit.mbg.ui.screens.SigningScreen
 import dev.nyawit.mbg.ui.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -60,22 +59,19 @@ enum class Screen(
 ) {
     GAMES("Games", "M", Icons.Default.SportsEsports),
     CATALOG("Catalog", "B", Icons.Default.Download),
-    DIAGNOSTICS("Diagnostics", "G", Icons.Default.Info),
-    SIGNING("Signing Keys", "K", Icons.Default.VpnKey)
+    DIAGNOSTICS("Diagnostics", "G", Icons.Default.Info)
 }
 
 class MainActivity : ComponentActivity() {
 
     private val app by lazy { NyawitersMBGApplication.instance }
-    private val scanner by lazy { GameScanner(this) }
+    private val scanner by lazy { GameScanner(this) { app.privilegedClient.rootDriverManager.getStagedRootPackages() } }
     private val orchestrator by lazy {
         PatchOrchestrator(
             this,
-            app.patcherEngine,
             app.privilegedClient,
             app.driverManager,
-            app.driverDownloader,
-            app.signingKeyManager
+            app.driverDownloader
         )
     }
 
@@ -322,8 +318,28 @@ class MainActivity : ComponentActivity() {
                             },
                             onRequestShizuku = {
                                 lifecycleScope.launch {
-                                    app.privilegedClient.requestPermission()
-                                    app.privilegedClient.refreshCapabilities()
+                                    if (app.privilegedClient.checkStatus() == dev.nyawit.mbg.privileged.ShizukuState.UNAVAILABLE) {
+                                        val shizukuIntent = packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
+                                        if (shizukuIntent != null) {
+                                            startActivity(shizukuIntent)
+                                        } else {
+                                            Toast.makeText(
+                                                this@MainActivity,
+                                                "Install and start Shizuku, then return here and grant NyawitersMBG permission.",
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                        }
+                                    } else {
+                                        val granted = app.privilegedClient.requestPermission()
+                                        app.privilegedClient.refreshCapabilities()
+                                        if (!granted) {
+                                            Toast.makeText(
+                                                this@MainActivity,
+                                                "Shizuku permission was not granted. Authorize NyawitersMBG in Shizuku and refresh.",
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                        }
+                                    }
                                 }
                             },
                             onRequestStorage = {
@@ -375,10 +391,18 @@ class MainActivity : ComponentActivity() {
                             },
                             onImportZip = { uri ->
                                 lifecycleScope.launch {
-                                    val res = app.driverManager.importDriverFromUri(
+                                    val displayName = contentResolver.query(
                                         uri,
-                                        "custom_driver_${System.currentTimeMillis()}.zip"
-                                    )
+                                        arrayOf(OpenableColumns.DISPLAY_NAME),
+                                        null,
+                                        null,
+                                        null
+                                    )?.use { cursor ->
+                                        if (cursor.moveToFirst()) cursor.getString(0) else null
+                                    } ?: "driver.zip"
+                                    val safeName = java.io.File(displayName).name
+                                    val importName = "custom_${System.currentTimeMillis()}_$safeName"
+                                    val res = app.driverManager.importDriverFromUri(uri, importName)
 
                                     if (res.isSuccess) {
                                         Toast.makeText(
@@ -409,10 +433,6 @@ class MainActivity : ComponentActivity() {
                             },
                             privilegedClient = app.privilegedClient
                         )
-                        Screen.SIGNING -> SigningScreen(
-                            games = games,
-                            signingKeyManager = app.signingKeyManager
-                        )
                     }
 
                     // Persistent watermark
@@ -433,56 +453,33 @@ class MainActivity : ComponentActivity() {
                             game = game,
                             availableDrivers = catalogDrivers,
                             detectedGpu = detectedGpu,
-                            isRootMode = operatingMode == OperatingMode.ROOT,
+                            isRootMode = rootStatus.isRootAvailable,
                             privilegedClient = app.privilegedClient,
                             onDismiss = {
                                 selectedGamePackage = null
                             },
-                            onPatchGame = { targetGame, driver, enableAngle ->
+                            onPatchGame = { targetGame, driver ->
                                 selectedGamePackage = null
-
                                 lifecycleScope.launch {
-                                    patchProgressStep =
-                                        if (operatingMode == OperatingMode.ROOT) {
-                                            "Starting Root zero-patch driver workflow..."
-                                        } else {
-                                            "Starting APK patch workflow..."
-                                        }
-
+                                    patchProgressStep = "Applying per-app Vulkan driver..."
                                     patchProgressPercent = 0.05f
-
-                                    val res = orchestrator.patchAndInstallGame(
-                                        targetGame,
-                                        driver,
-                                        enableAngle
-                                    ) { step, progress ->
+                                    val res = orchestrator.patchAndInstallGame(targetGame, driver) { step, progress ->
                                         patchProgressStep = step
                                         patchProgressPercent = progress
                                     }
-
                                     patchProgressStep = null
-
                                     if (res.isSuccess) {
-                                        val msg =
-                                            if (operatingMode == OperatingMode.ROOT) {
-                                                "Root driver ${driver.name} enabled for ${targetGame.appName} (Zero APK Patch)!"
-                                            } else {
-                                                "Successfully injected ${driver.name} into ${targetGame.appName}!"
-                                            }
-
                                         Toast.makeText(
                                             this@MainActivity,
-                                            msg,
+                                            "Driver staged for ${targetGame.appName}. Restart the game to initialize Zygisk Vulkan loading.",
                                             Toast.LENGTH_LONG
                                         ).show()
-
                                         app.privilegedClient.refreshCapabilities()
                                         loadGames()
-                                        loadCatalog()
                                     } else {
                                         Toast.makeText(
                                             this@MainActivity,
-                                            "Failed: ${res.exceptionOrNull()?.message}",
+                                            "Driver apply failed: ${res.exceptionOrNull()?.message}",
                                             Toast.LENGTH_LONG
                                         ).show()
                                     }

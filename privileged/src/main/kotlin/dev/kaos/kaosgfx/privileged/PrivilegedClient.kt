@@ -24,7 +24,7 @@ enum class ShizukuState {
 
 enum class OperatingMode(val label: String) {
     ROOT("Root (Zero APK Patch)"),
-    SHIZUKU("Shizuku (APK Patch)"),
+    SHIZUKU("Shizuku (Shell Access)"),
     UNAVAILABLE("Privilege Required")
 }
 
@@ -32,12 +32,6 @@ enum class ModePreference(val label: String) {
     AUTO("Auto (Prefer Root)"),
     ROOT("Root Mode"),
     SHIZUKU("Shizuku Mode")
-}
-
-enum class AngleDriverType(val value: String) {
-    DEFAULT("default"),
-    ANGLE("angle"),
-    NATIVE("native")
 }
 
 class PrivilegedClient(private val context: Context) {
@@ -98,6 +92,25 @@ class PrivilegedClient(private val context: Context) {
         }
     }
 
+    init {
+        // Keep Shizuku state live when its service starts, reconnects, or stops.
+        try {
+            Shizuku.addBinderReceivedListenerSticky {
+                checkStatus()
+            }
+            Shizuku.addBinderDeadListener {
+                _shizukuState.value = ShizukuState.UNAVAILABLE
+                recomputeOperatingMode()
+                privilegedService = null
+                connectionDeferred?.cancel()
+                connectionDeferred = null
+            }
+            checkStatus()
+        } catch (error: Exception) {
+            Log.w(TAG, "Shizuku binder listeners could not be registered yet", error)
+        }
+    }
+
     private fun loadModePreference(): ModePreference {
         val raw = prefs.getString(KEY_MODE_PREF, ModePreference.AUTO.name) ?: ModePreference.AUTO.name
         return try {
@@ -114,6 +127,13 @@ class PrivilegedClient(private val context: Context) {
     }
 
     fun isRootModeActive(): Boolean = _operatingMode.value == OperatingMode.ROOT
+
+    /**
+     * True whenever this app can execute root commands, including through a
+     * Shizuku shell service that has independently been granted su access.
+     * This is deliberately separate from the user's preferred UI mode.
+     */
+    fun hasRootExecutionAvailable(): Boolean = _rootStatus.value.isRootAvailable
 
     suspend fun refreshCapabilities(): OperatingMode = withContext(Dispatchers.IO) {
         checkStatus()
@@ -158,9 +178,16 @@ class PrivilegedClient(private val context: Context) {
     }
 
     suspend fun requestPermission(): Boolean = suspendCancellableCoroutine { continuation ->
-        if (checkStatus() == ShizukuState.READY) {
-            continuation.resume(true)
-            return@suspendCancellableCoroutine
+        when (checkStatus()) {
+            ShizukuState.READY -> {
+                continuation.resume(true)
+                return@suspendCancellableCoroutine
+            }
+            ShizukuState.UNAVAILABLE -> {
+                continuation.resume(false)
+                return@suspendCancellableCoroutine
+            }
+            ShizukuState.PERMISSION_REQUIRED -> Unit
         }
 
         val listener = object : Shizuku.OnRequestPermissionResultListener {
@@ -227,7 +254,7 @@ class PrivilegedClient(private val context: Context) {
     }
 
     suspend fun forceStop(packageName: String): Result<Unit> = withContext(Dispatchers.IO) {
-        if (isRootModeActive()) {
+        if (hasRootExecutionAvailable()) {
             val res = rootDriverManager.execRoot("am force-stop '$packageName'")
             return@withContext if (res.isSuccess) Result.success(Unit) else Result.failure(RuntimeException(res.combined))
         }
@@ -240,47 +267,7 @@ class PrivilegedClient(private val context: Context) {
         }
     }
 
-    suspend fun setAngleDriver(packageName: String, driverType: AngleDriverType): Result<Unit> = withContext(Dispatchers.IO) {
-        if (isRootModeActive()) {
-            return@withContext rootDriverManager.updateAngleSettingRoot(packageName, driverType)
-        }
-        val service = getService().getOrElse { return@withContext Result.failure(it) }
-        try {
-            val currentPkgs = service.getGlobalSetting("angle_gl_driver_selection_pkgs")
-                .split(",")
-                .filter { it.isNotBlank() }
-                .toMutableList()
-            val currentVals = service.getGlobalSetting("angle_gl_driver_selection_values")
-                .split(",")
-                .filter { it.isNotBlank() }
-                .toMutableList()
-
-            val index = currentPkgs.indexOf(packageName)
-            if (index >= 0) {
-                if (driverType == AngleDriverType.DEFAULT) {
-                    currentPkgs.removeAt(index)
-                    if (index < currentVals.size) currentVals.removeAt(index)
-                } else {
-                    if (index < currentVals.size) {
-                        currentVals[index] = driverType.value
-                    } else {
-                        currentVals.add(driverType.value)
-                    }
-                }
-            } else if (driverType != AngleDriverType.DEFAULT) {
-                currentPkgs.add(packageName)
-                currentVals.add(driverType.value)
-            }
-
-            service.setGlobalSetting("angle_gl_driver_selection_pkgs", currentPkgs.joinToString(","))
-            service.setGlobalSetting("angle_gl_driver_selection_values", currentVals.joinToString(","))
-            Result.success(Unit)
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
-    suspend fun stageDriver(packageName: String, driverZip: File?, configJson: String): Result<Unit> = withContext(Dispatchers.IO) {
+        suspend fun stageDriver(packageName: String, driverZip: File?, configJson: String): Result<Unit> = withContext(Dispatchers.IO) {
         val service = getService().getOrElse { return@withContext Result.failure(it) }
         try {
             val ok = service.stageDriverBundle(packageName, driverZip?.absolutePath, configJson)
@@ -291,7 +278,7 @@ class PrivilegedClient(private val context: Context) {
     }
 
     suspend fun getDriverConfig(packageName: String): Result<String> = withContext(Dispatchers.IO) {
-        if (isRootModeActive()) {
+        if (hasRootExecutionAvailable()) {
             return@withContext Result.success(rootDriverManager.getDriverConfigRoot(packageName))
         }
         val service = getService().getOrElse { return@withContext Result.failure(it) }
@@ -304,7 +291,7 @@ class PrivilegedClient(private val context: Context) {
     }
 
     suspend fun getPipelineLogs(packageName: String, maxLines: Int = 150): Result<String> = withContext(Dispatchers.IO) {
-        if (isRootModeActive()) {
+        if (hasRootExecutionAvailable()) {
             return@withContext Result.success(rootDriverManager.getPipelineLogsRoot(packageName, maxLines))
         }
         val service = getService().getOrElse { return@withContext Result.failure(it) }
@@ -317,7 +304,7 @@ class PrivilegedClient(private val context: Context) {
     }
 
     suspend fun getPackageProcessId(packageName: String): Result<Int> = withContext(Dispatchers.IO) {
-        if (isRootModeActive()) {
+        if (hasRootExecutionAvailable()) {
             return@withContext Result.success(rootDriverManager.getPackageProcessIdRoot(packageName))
         }
         val service = getService().getOrElse { return@withContext Result.failure(it) }

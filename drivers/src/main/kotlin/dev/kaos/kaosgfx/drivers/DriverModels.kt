@@ -12,13 +12,14 @@ data class DriverMetadata(
     val downloadUrl: String,
     val fileName: String,
     val fileSize: Long = 0L,
-    val libraryName: String = "libvulkan_freedreno.so",
+    var libraryName: String = "libvulkan_freedreno.so",
     val sourceRepo: String = "",
     val releaseDate: String = "",
-    val gpuSupport: GpuSupport = GpuSupport(),
+    var gpuSupport: GpuSupport = GpuSupport(),
     val driverType: DriverType = DriverType.TURNIP,
     var isInstalled: Boolean = false,
-    var localPath: String? = null
+    var localPath: String? = null,
+    var artifactInventory: ArtifactInventory = ArtifactInventory()
 )
 
 @Serializable
@@ -36,7 +37,6 @@ data class DriverConfig(
     val driverDir: String,
     val driverName: String,
     val hookLibDir: String = "",
-    val enableAngle: Boolean = false,
     val driverId: String = "",
     val driverTitle: String = "",
     val mode: String = "patch",

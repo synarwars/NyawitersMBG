@@ -10,6 +10,8 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.FileOutputStream
 import java.util.zip.ZipFile
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 class DriverManager(private val context: Context) {
 
@@ -22,16 +24,31 @@ class DriverManager(private val context: Context) {
 
     suspend fun importDriverFromUri(uri: Uri, fileName: String): Result<DriverMetadata> = withContext(Dispatchers.IO) {
         try {
-            val destFile = File(storageDir, fileName)
+            val sourceName = File(fileName).name
+            val isStandaloneLibrary = sourceName.endsWith(".so", ignoreCase = true)
+            if (!isStandaloneLibrary && !listOf(".zip", ".adpkg", ".apk").any { sourceName.endsWith(it, ignoreCase = true) }) {
+                return@withContext Result.failure(IllegalArgumentException("Choose a driver ZIP archive or a native .so library."))
+            }
+            val archiveName = if (isStandaloneLibrary) "${sourceName.substringBeforeLast('.')} - imported.zip".replace(" ", "_") else sourceName
+            val destFile = File(storageDir, archiveName)
             context.contentResolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(destFile).use { output ->
-                    input.copyTo(output)
+                if (isStandaloneLibrary) {
+                    ZipOutputStream(FileOutputStream(destFile)).use { zip ->
+                        zip.putNextEntry(ZipEntry(sourceName))
+                        input.copyTo(zip)
+                        zip.closeEntry()
+                        zip.putNextEntry(ZipEntry("meta.json"))
+                        zip.write("""{"name":"${sourceName.substringBeforeLast('.')}","libraryName":"$sourceName","description":"Imported standalone native Vulkan library"}""".toByteArray())
+                        zip.closeEntry()
+                    }
+                } else {
+                    FileOutputStream(destFile).use { output -> input.copyTo(output) }
                 }
             } ?: return@withContext Result.failure(IllegalStateException("Cannot open input stream for URI: $uri"))
 
-            var libName = "libvulkan_freedreno.so"
+            var libName = if (isStandaloneLibrary) sourceName else "libvulkan_freedreno.so"
             var metaDesc = ""
-            var metaName = fileName
+            var metaName = if (isStandaloneLibrary) sourceName.substringBeforeLast('.') else archiveName
             var metaVersion = "custom"
             try {
                 ZipFile(destFile).use { zip ->
@@ -49,11 +66,16 @@ class DriverManager(private val context: Context) {
                 Log.w(TAG, "Zip inspection warning: ${e.message}")
             }
 
+            val inventory = DriverArtifactScanner.scan(destFile)
+            val discoveredLibrary = inventory.metadataFields.entries
+                .firstOrNull { it.key.substringAfterLast(':').substringAfterLast('.').equals("libraryName", true) }
+                ?.value?.trim()
+            if (!discoveredLibrary.isNullOrBlank()) libName = discoveredLibrary
             val gpuSupport = GpuSupportParser.parse(
                 assetName = fileName,
                 releaseName = metaName,
                 tagName = metaVersion,
-                bodyText = metaDesc
+                bodyText = metaDesc + " " + inventory.metadataFields.values.joinToString(" ") + " " + inventory.textContents.values.joinToString(" ")
             )
             val driverType = GpuSupportParser.inferDriverType(
                 assetName = fileName,
@@ -63,19 +85,20 @@ class DriverManager(private val context: Context) {
             )
 
             val meta = DriverMetadata(
-                id = fileName.substringBeforeLast("."),
+                id = destFile.nameWithoutExtension,
                 name = metaName,
                 version = metaVersion,
                 author = "User Imported",
                 description = metaDesc,
                 downloadUrl = "",
-                fileName = fileName,
+                fileName = destFile.name,
                 fileSize = destFile.length(),
                 libraryName = libName,
                 gpuSupport = gpuSupport,
                 driverType = driverType,
                 isInstalled = true,
-                localPath = destFile.absolutePath
+                localPath = destFile.absolutePath,
+                artifactInventory = inventory
             )
             Result.success(meta)
         } catch (e: Exception) {
@@ -86,7 +109,6 @@ class DriverManager(private val context: Context) {
     fun buildConfigJson(
         targetPackage: String,
         driver: DriverMetadata,
-        enableAngle: Boolean = false,
         mode: String = "patch",
         carrierPackage: String = ""
     ): String {
@@ -118,7 +140,6 @@ class DriverManager(private val context: Context) {
             driverDir = if (mode == "root") "/data/adb/nyawitersmbg/drivers/$targetPackage" else "/data/user/0/$targetPackage/files/turnip/${driver.id}",
             driverName = resolvedLibName,
             hookLibDir = "",
-            enableAngle = enableAngle,
             driverId = driver.id,
             driverTitle = driver.name,
             mode = mode,

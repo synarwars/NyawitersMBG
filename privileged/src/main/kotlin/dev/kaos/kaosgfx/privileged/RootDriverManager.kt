@@ -2,10 +2,14 @@ package dev.nyawit.mbg.privileged
 
 import android.content.Context
 import android.util.Log
+import android.os.Build
+import android.util.Base64
+import org.json.JSONObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.zip.ZipFile
 
 data class RootStatus(
@@ -14,13 +18,6 @@ data class RootStatus(
     val activeCarrierPkg: String = "",
     val stockDriverProp: String = "",
     val viaShellBridge: Boolean = false
-)
-
-data class CarrierInfo(
-    val packageName: String,
-    val codePath: String,
-    val libArm64Dir: String,
-    val requiresOverlayMount: Boolean
 )
 
 class RootDriverManager(
@@ -32,12 +29,6 @@ class RootDriverManager(
         private const val KAOS_ROOT_DIR = "/data/adb/nyawitersmbg"
         private const val STOCK_PROP_FILE = "$KAOS_ROOT_DIR/stock_driver_prop"
 
-        private val CANDIDATE_CARRIERS = listOf(
-            "com.google.android.apps.wellbeing",
-            "com.google.android.tts",
-            "com.google.android.gms",
-            "com.google.android.ext.services"
-        )
     }
 
     data class ShellResult(val exitCode: Int, val stdout: String, val stderr: String) {
@@ -155,347 +146,248 @@ class RootDriverManager(
         )
     }
 
-    /**
-     * Resolves a preinstalled system package that satisfies all 5 Android GraphicsEnvironment.chooseDriver
-     * checks:
-     * 1. FLAG_SYSTEM (MATCH_SYSTEM_ONLY)
-     * 2. forceQueryable=true (visible to untrusted_app without <queries>)
-     * 3. targetSdkVersion >= 26
-     * 4. primaryCpuAbi == arm64-v8a
-     * 5. applicationInfo.metaData != null
-     */
-    suspend fun resolveCarrierPackage(): Result<CarrierInfo> = withContext(Dispatchers.IO) {
-        val pm = context.packageManager
-        for (pkg in CANDIDATE_CARRIERS) {
-            try {
-                val pkgInfo = pm.getPackageInfo(
-                    pkg,
-                    android.content.pm.PackageManager.MATCH_SYSTEM_ONLY or
-                        android.content.pm.PackageManager.GET_META_DATA
-                )
-                val appInfo = pkgInfo.applicationInfo ?: continue
-                if (appInfo.metaData == null) continue
-                val sourceDir = appInfo.sourceDir ?: continue
-                val codePath = File(sourceDir).parentFile?.absolutePath ?: continue
-                val nativeLibDir = appInfo.nativeLibraryDir ?: "$codePath/lib/arm64"
-                if (!nativeLibDir.endsWith("arm64") && !nativeLibDir.contains("arm64")) continue
-
-                val isOnDataPartition = codePath.startsWith("/data/")
-                return@withContext Result.success(
-                    CarrierInfo(
-                        packageName = pkg,
-                        codePath = codePath,
-                        libArm64Dir = "$codePath/lib/arm64",
-                        requiresOverlayMount = !isOnDataPartition
-                    )
-                )
-            } catch (_: Exception) {
-            }
-        }
-
-        // Fallback: scan all installed system packages for a qualifying carrier
+    private suspend fun ensureZygiskModuleInstalled(): Result<Boolean> = withContext(Dispatchers.IO) {
         try {
-            val installed = pm.getInstalledPackages(
-                android.content.pm.PackageManager.MATCH_SYSTEM_ONLY or
-                    android.content.pm.PackageManager.GET_META_DATA
-            )
-            val match = installed
-                .mapNotNull { info ->
-                    val app = info.applicationInfo ?: return@mapNotNull null
-                    val src = app.sourceDir ?: return@mapNotNull null
-                    val codePath = File(src).parentFile?.absolutePath ?: return@mapNotNull null
-                    val nlib = app.nativeLibraryDir ?: ""
-                    if (app.metaData != null && app.targetSdkVersion >= 26 && nlib.endsWith("/arm64")) {
-                        CarrierInfo(
-                            packageName = info.packageName,
-                            codePath = codePath,
-                            libArm64Dir = nlib,
-                            requiresOverlayMount = !codePath.startsWith("/data/")
-                        )
-                    } else null
-                }
-                .sortedBy { it.requiresOverlayMount } // Prefer /data/app carriers first
-                .firstOrNull()
-
-            if (match != null) {
-                return@withContext Result.success(match)
+            val state = execRoot("""
+                BASE=/data/adb/modules/nyawitersmbg
+                PENDING=/data/adb/modules_update/nyawitersmbg
+                if [ -s "${'$'}BASE/zygisk/arm64-v8a.so" ]; then
+                    if [ -f "${'$'}BASE/disable" ]; then echo DISABLED; else echo ACTIVE; fi
+                elif [ -s "${'$'}PENDING/zygisk/arm64-v8a.so" ]; then
+                    echo PENDING
+                else
+                    echo MISSING
+                fi
+            """.trimIndent())
+            when (state.stdout.trim()) {
+                "ACTIVE" -> return@withContext Result.success(false)
+                "DISABLED" -> return@withContext Result.failure(IllegalStateException("NyawitersMBG Zygisk module is disabled. Enable it in the root manager and reboot."))
+                "PENDING" -> return@withContext Result.failure(IllegalStateException("NyawitersMBG Zygisk module installation is pending. Reboot Android before applying a driver."))
             }
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed scanning system packages for carrier", e)
+            val localZip = File(context.cacheDir, "nyawitersmbg-zygisk-payload.zip")
+            context.assets.open("nyawitersmbg-zygisk-payload.zip").use { input ->
+                localZip.outputStream().use { output -> input.copyTo(output) }
+            }
+            require(localZip.isFile && localZip.length() > 0L) { "Bundled Zygisk installer payload is empty." }
+            val remoteZip = "/data/local/tmp/nyawitersmbg-zygisk-payload.zip"
+            val staged = execRoot("mkdir -p /data/local/tmp && cp '${localZip.absolutePath}' '$remoteZip' && chmod 0644 '$remoteZip'")
+            if (!staged.isSuccess) throw IllegalStateException("Could not stage Zygisk installer: " + staged.combined)
+            val install = execRoot("""
+                ZIP='$remoteZip'
+                if command -v magisk >/dev/null 2>&1; then
+                    magisk --install-module "${'$'}ZIP"
+                elif [ -x /data/adb/magisk/magisk ]; then
+                    /data/adb/magisk/magisk --install-module "${'$'}ZIP"
+                elif [ -x /data/adb/ksud ]; then
+                    /data/adb/ksud module install "${'$'}ZIP"
+                elif command -v ksud >/dev/null 2>&1; then
+                    ksud module install "${'$'}ZIP"
+                elif [ -x /data/adb/apd ]; then
+                    /data/adb/apd module install "${'$'}ZIP"
+                else
+                    echo "No supported Magisk, KernelSU, or APatch module installer was found."
+                    exit 44
+                fi
+            """.trimIndent())
+            if (!install.isSuccess) throw IllegalStateException("Zygisk module installation failed: " + install.combined)
+            Result.success(true)
+        } catch (error: Exception) {
+            Log.e(TAG, "Zygisk module installation failed", error)
+            Result.failure(error)
         }
-
-        Result.failure(IllegalStateException("No suitable system GraphicsEnvironment carrier package found"))
     }
 
-    /**
-     * Extracts the Vulkan driver `.so` from [driverZip] and applies it per-app via Root
-     * WITHOUT modifying or reinstalling the target APK.
-     */
     suspend fun applyRootDriver(
         packageName: String,
         driverZip: File,
         libraryNameHint: String,
         configJson: String,
-        enableAngle: Boolean
-    ): Result<CarrierInfo> = withContext(Dispatchers.IO) {
-        val carrier = resolveCarrierPackage().getOrElse { return@withContext Result.failure(it) }
-
-        // 1. Extract the .so from the AdrenoTools / Turnip .zip into shared staging or world-readable cache
-        val sharedDir = File("/sdcard/Download/NyawitersMBG")
-        val extractedSo = if (sharedDir.exists() || sharedDir.mkdirs()) {
-            File(sharedDir, ".root_staged_${packageName}_vulkan.so")
-        } else {
-            File(context.cacheDir, "root_staged_${packageName}_vulkan.so")
-        }
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        var extracted: File? = null
         try {
-            extractVulkanSoFromZip(driverZip, libraryNameHint, extractedSo)
-            extractedSo.setReadable(true, false)
-        } catch (e: Exception) {
-            return@withContext Result.failure(RuntimeException("Failed to extract Vulkan .so from ${driverZip.name}: ${e.message}", e))
-        }
+            require(packageName.matches(Regex("[A-Za-z0-9_.]{1,255}"))) { "Invalid target package name." }
+            require(Build.SUPPORTED_ABIS.contains("arm64-v8a")) {
+                "The current Zygisk Vulkan loader payload supports arm64-v8a only."
+            }
+            require(driverZip.isFile && driverZip.length() > 0L) { "Driver archive is missing or empty." }
+            val installedNow = ensureZygiskModuleInstalled().getOrElse {
+                return@withContext Result.failure(it)
+            }
+            if (installedNow) {
+                return@withContext Result.failure(
+                    IllegalStateException("NyawitersMBG Zygisk module was installed. Reboot Android once, then apply the driver again.")
+                )
+            }
 
-        // 2. Stage extracted .so to world-accessible path or copy directly via su from our app cache path.
-        // Note: In Android's GraphicsEnvironment updatable-driver path, BOTH libvulkan.so and libEGL.so
-        // switch to the carrier's linker namespace. Since custom Turnip/AdrenoTools zips only ship a
-        // Vulkan ICD (vulkan.*.so) and no standalone GLES driver, ANGLE must be enabled for opted-in
-        // packages so libEGL.so routes OpenGL ES calls onto the custom Vulkan driver instead of aborting.
-        val srcPath = extractedSo.absolutePath
-        updateAngleSettingRoot(packageName, AngleDriverType.ANGLE)
-        writeRootDriverConfigs(packageName, configJson)
+            val config = JSONObject(configJson)
+            val expectedDir = "$KAOS_ROOT_DIR/drivers/$packageName"
+            val driverDir = config.getString("driverDir")
+            val driverName = config.getString("driverName")
+            require(driverDir == expectedDir) { "Driver configuration directory does not match the target package." }
+            require(driverName.matches(Regex("[A-Za-z0-9_.+-]{1,255}\\.so"))) {
+                "Driver library name is not a valid shared-library soname."
+            }
 
-        val script = """
-            set -e
-            mkdir -p "$KAOS_ROOT_DIR/drivers/$packageName/hal_override"
-            mkdir -p "/data/local/tmp/nyawitersmbg/$packageName"
-            mkdir -p "/sdcard/Download/NyawitersMBG/configs"
+            extracted = extractDriverLibrary(driverZip, driverName, libraryNameHint)
+            validateArm64Elf(extracted!!)
 
-            # Save original stock ro.gfx.driver.0 once
-            CUR_DRV0=$(getprop ro.gfx.driver.0)
-            if [ ! -f "$STOCK_PROP_FILE" ] && [ -n "${'$'}CUR_DRV0" ] && [ "${'$'}CUR_DRV0" != "${carrier.packageName}" ]; then
-                echo "${'$'}CUR_DRV0" > "$STOCK_PROP_FILE"
-            fi
-
-            # Copy driver .so into per-app root store
-            cp "$srcPath" "$KAOS_ROOT_DIR/drivers/$packageName/vulkan.adreno.so"
-            chmod 755 "$KAOS_ROOT_DIR/drivers/$packageName/vulkan.adreno.so"
-
-            # Also prepare a live-gpu-driver compatible HAL override copy (same_process_hal_file)
-            cp "$srcPath" "$KAOS_ROOT_DIR/drivers/$packageName/hal_override/vulkan.adreno.so"
-            chmod 644 "$KAOS_ROOT_DIR/drivers/$packageName/hal_override/vulkan.adreno.so"
-            chcon u:object_r:same_process_hal_file:s0 "$KAOS_ROOT_DIR/drivers/$packageName/hal_override/vulkan.adreno.so" 2>/dev/null || true
-
-            # Prepare carrier lib/arm64 directory (with overlay mount if carrier is on read-only /system)
-            if [ "${carrier.requiresOverlayMount}" = "true" ]; then
-                OVERLAY_DIR="$KAOS_ROOT_DIR/carrier_overlay/${carrier.packageName}"
-                mkdir -p "${'$'}OVERLAY_DIR/lib/arm64"
-                cp -f "${carrier.codePath}/"*.apk "${'$'}OVERLAY_DIR/" 2>/dev/null || true
-                if ! mount | grep -q "on ${carrier.codePath} "; then
-                    chcon -R u:object_r:system_file:s0 "${'$'}OVERLAY_DIR" 2>/dev/null || true
-                    mount --bind "${'$'}OVERLAY_DIR" "${carrier.codePath}"
+            val stamp = System.currentTimeMillis()
+            val stageDir = "$KAOS_ROOT_DIR/staging/$packageName-$stamp"
+            val activeDir = expectedDir
+            val backupDir = "$KAOS_ROOT_DIR/backups/$packageName/$stamp"
+            val encodedConfig = Base64.encodeToString(configJson.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+            val sourcePath = extracted!!.absolutePath
+            val script = """
+                set -eu
+                ROOT='$KAOS_ROOT_DIR'
+                STAGE='$stageDir'
+                ACTIVE='$activeDir'
+                BACKUP='$backupDir'
+                mkdir -p "§ROOT/staging" "§ROOT/backups/$packageName"
+                rm -rf "§STAGE"
+                mkdir -p "§STAGE"
+                cp '$sourcePath' "§STAGE/$driverName"
+                printf '%s' '$encodedConfig' | base64 -d > "§STAGE/driver.json"
+                chown -R 0:0 "§STAGE"
+                chmod 0700 "§STAGE"
+                chmod 0644 "§STAGE/$driverName" "§STAGE/driver.json"
+                HAD_OLD=0
+                if [ -d "§ACTIVE" ]; then
+                    mv "§ACTIVE" "§BACKUP"
+                    HAD_OLD=1
                 fi
-            fi
-
-            mkdir -p "${carrier.libArm64Dir}"
-            rm -f "${carrier.libArm64Dir}/"*.so 2>/dev/null || true
-            VK_HW=$(getprop ro.hardware.vulkan)
-            [ -z "${'$'}VK_HW" ] && VK_HW="adreno"
-            BOARD_PLT=$(getprop ro.board.platform)
-
-            cp -f "$srcPath" "${carrier.libArm64Dir}/vulkan.${'$'}VK_HW.so"
-            chown system:system "${carrier.libArm64Dir}/vulkan.${'$'}VK_HW.so"
-            chmod 755 "${carrier.libArm64Dir}/vulkan.${'$'}VK_HW.so"
-
-            if [ -n "${'$'}BOARD_PLT" ] && [ "${'$'}BOARD_PLT" != "${'$'}VK_HW" ]; then
-                cp -f "$srcPath" "${carrier.libArm64Dir}/vulkan.${'$'}BOARD_PLT.so"
-                chown system:system "${carrier.libArm64Dir}/vulkan.${'$'}BOARD_PLT.so"
-                chmod 755 "${carrier.libArm64Dir}/vulkan.${'$'}BOARD_PLT.so"
-            fi
-
-            if [ "${carrier.requiresOverlayMount}" = "true" ]; then
-                chcon -R u:object_r:system_file:s0 "${carrier.libArm64Dir}" 2>/dev/null || true
-            else
-                chcon -R u:object_r:apk_data_file:s0 "${carrier.libArm64Dir}" 2>/dev/null || true
-            fi
-
-            # Point ro.gfx.driver.0 to the carrier package via resetprop
-            if [ -x /data/adb/ksu/bin/resetprop ]; then
-                /data/adb/ksu/bin/resetprop ro.gfx.driver.0 "${carrier.packageName}"
-            elif [ -x /data/adb/ap/bin/resetprop ]; then
-                /data/adb/ap/bin/resetprop ro.gfx.driver.0 "${carrier.packageName}"
-            elif command -v magisk >/dev/null 2>&1; then
-                magisk resetprop ro.gfx.driver.0 "${carrier.packageName}"
-            elif command -v resetprop >/dev/null 2>&1; then
-                resetprop ro.gfx.driver.0 "${carrier.packageName}"
-            fi
-
-            # Opt-in the target package in Settings.Global.updatable_driver_production_opt_in_apps
-            CUR_OPT_IN=$(settings get global updatable_driver_production_opt_in_apps)
-            [ "${'$'}CUR_OPT_IN" = "null" ] && CUR_OPT_IN=""
-            NEW_OPT_IN=$(echo "${'$'}CUR_OPT_IN" | tr ',' '\n' | grep -v '^$' | grep -vxF "$packageName" | tr '\n' ',' | sed 's/,$//')
-            if [ -z "${'$'}NEW_OPT_IN" ]; then
-                NEW_OPT_IN="$packageName"
-            else
-                NEW_OPT_IN="${'$'}NEW_OPT_IN,$packageName"
-            fi
-            settings put global updatable_driver_production_opt_in_apps "${'$'}NEW_OPT_IN"
-
-            # Ensure package is not in opt_out list
-            CUR_OPT_OUT=$(settings get global updatable_driver_production_opt_out_apps)
-            if [ "${'$'}CUR_OPT_OUT" != "null" ] && [ -n "${'$'}CUR_OPT_OUT" ]; then
-                NEW_OPT_OUT=$(echo "${'$'}CUR_OPT_OUT" | tr ',' '\n' | grep -v '^$' | grep -vxF "$packageName" | tr '\n' ',' | sed 's/,$//')
-                if [ -z "${'$'}NEW_OPT_OUT" ]; then
-                    settings delete global updatable_driver_production_opt_out_apps
-                else
-                    settings put global updatable_driver_production_opt_out_apps "${'$'}NEW_OPT_OUT"
+                if ! mv "§STAGE" "§ACTIVE"; then
+                    if [ "§HAD_OLD" = 1 ]; then mv "§BACKUP" "§ACTIVE"; fi
+                    exit 1
                 fi
-            fi
-
-            # Force-stop target app so next launch unloads Zygote builtin driver and loads our custom driver
-            am force-stop "$packageName"
-            echo "ROOT_APPLY_OK"
-        """.trimIndent()
-
-        val res = execRoot(script)
-        extractedSo.delete()
-
-        if (!res.isSuccess || !res.stdout.contains("ROOT_APPLY_OK")) {
-            return@withContext Result.failure(
-                RuntimeException("Root driver injection failed (exit ${res.exitCode}): ${res.combined}")
-            )
-        }
-
-        Result.success(carrier)
-    }
-
-    /**
-     * Removes the per-app Root driver override for [packageName] and restores stock driver behavior.
-     */
-    suspend fun removeRootDriver(packageName: String): Result<Unit> = withContext(Dispatchers.IO) {
-        val carrier = resolveCarrierPackage().getOrNull()
-        val carrierLibDir = carrier?.libArm64Dir ?: ""
-
-        val script = """
-            # Remove package from updatable_driver_production_opt_in_apps
-            CUR_OPT_IN=$(settings get global updatable_driver_production_opt_in_apps)
-            [ "${'$'}CUR_OPT_IN" = "null" ] && CUR_OPT_IN=""
-            NEW_OPT_IN=$(echo "${'$'}CUR_OPT_IN" | tr ',' '\n' | grep -v '^$' | grep -vxF "$packageName" | tr '\n' ',' | sed 's/,$//')
-            if [ -z "${'$'}NEW_OPT_IN" ]; then
-                settings delete global updatable_driver_production_opt_in_apps
-            else
-                settings put global updatable_driver_production_opt_in_apps "${'$'}NEW_OPT_IN"
-            fi
-
-            # Remove per-app files
-            rm -rf "$KAOS_ROOT_DIR/drivers/$packageName"
-            rm -rf "/data/local/tmp/nyawitersmbg/$packageName"
-            rm -f "/sdcard/Download/NyawitersMBG/configs/$packageName.json"
-            rm -rf "/sdcard/Android/data/$packageName/files/nyawitersmbg"
-
-            # If no apps remain opted in, clean carrier dir and restore stock ro.gfx.driver.0
-            if [ -z "${'$'}NEW_OPT_IN" ]; then
-                if [ -n "$carrierLibDir" ]; then
-                    rm -f "$carrierLibDir"/vulkan.*.so 2>/dev/null || true
-                fi
-                if [ -f "$STOCK_PROP_FILE" ]; then
-                    STOCK_DRV=$(cat "$STOCK_PROP_FILE")
-                    if [ -n "${'$'}STOCK_DRV" ]; then
-                        if [ -x /data/adb/ksu/bin/resetprop ]; then
-                            /data/adb/ksu/bin/resetprop ro.gfx.driver.0 "${'$'}STOCK_DRV"
-                        elif [ -x /data/adb/ap/bin/resetprop ]; then
-                            /data/adb/ap/bin/resetprop ro.gfx.driver.0 "${'$'}STOCK_DRV"
-                        elif command -v magisk >/dev/null 2>&1; then
-                            magisk resetprop ro.gfx.driver.0 "${'$'}STOCK_DRV"
-                        elif command -v resetprop >/dev/null 2>&1; then
-                            resetprop ro.gfx.driver.0 "${'$'}STOCK_DRV"
-                        fi
-                    fi
-                fi
-            else
-                # Another app is still opted in: ensure its staged driver is active in carrierLibDir
-                LAST_PKG=$(echo "${'$'}NEW_OPT_IN" | tr ',' '\n' | tail -n 1)
-                if [ -n "${'$'}LAST_PKG" ] && [ -f "$KAOS_ROOT_DIR/drivers/${'$'}LAST_PKG/vulkan.adreno.so" ] && [ -n "$carrierLibDir" ]; then
-                    VK_HW=$(getprop ro.hardware.vulkan)
-                    [ -z "${'$'}VK_HW" ] && VK_HW="adreno"
-                    cp -f "$KAOS_ROOT_DIR/drivers/${'$'}LAST_PKG/vulkan.adreno.so" "$carrierLibDir/vulkan.${'$'}VK_HW.so"
-                    chown system:system "$carrierLibDir/vulkan.${'$'}VK_HW.so"
-                    chmod 755 "$carrierLibDir/vulkan.${'$'}VK_HW.so"
-                    chcon u:object_r:apk_data_file:s0 "$carrierLibDir/vulkan.${'$'}VK_HW.so" 2>/dev/null || true
-                fi
-            fi
-
-            am force-stop "$packageName"
-            echo "ROOT_REMOVE_OK"
-        """.trimIndent()
-
-        val res = execRoot(script)
-        updateAngleSettingRoot(packageName, AngleDriverType.DEFAULT)
-
-        if (res.isSuccess) {
+                test -s "§ACTIVE/$driverName"
+                test -s "§ACTIVE/driver.json"
+                am force-stop '$packageName' >/dev/null 2>&1 || true
+                echo "APPLIED:§ACTIVE/$driverName"
+            """.replace("§", 36.toChar().toString()).trimIndent()
+            val applied = execRoot(script)
+            if (!applied.isSuccess || !applied.stdout.contains("APPLIED:")) {
+                throw IllegalStateException("Root Zygisk driver staging failed: " + applied.combined)
+            }
+            Log.i(TAG, "Per-app Zygisk Vulkan driver staged for $packageName: $driverName")
             Result.success(Unit)
-        } else {
-            Result.failure(RuntimeException("Failed removing root driver for $packageName: ${res.combined}"))
+        } catch (error: Exception) {
+            Log.e(TAG, "Per-app Root driver apply failed for $packageName", error)
+            Result.failure(error)
+        } finally {
+            extracted?.delete()
         }
     }
 
-    suspend fun getOptedInRootPackages(): Set<String> = withContext(Dispatchers.IO) {
+    private fun extractDriverLibrary(archive: File, driverName: String, hint: String): File {
+        val hintName = File(hint).name
+        val selectedName = ZipFile(archive).use { zip ->
+            val entries = zip.entries().asSequence()
+                .filter { !it.isDirectory && it.name.substringAfterLast('/').endsWith(".so", true) }
+                .toList()
+            require(entries.isNotEmpty()) { "No native shared libraries were found in the driver archive." }
+            (entries.firstOrNull { it.name.substringAfterLast('/') == driverName }
+                ?: entries.firstOrNull { it.name.substringAfterLast('/') == hintName }
+                ?: entries.singleOrNull()
+                ?: throw IllegalArgumentException("Driver archive contains multiple .so files and none matches the configured library name.")).name
+        }
+        val output = File(context.cacheDir, "nyawitersmbg-${System.currentTimeMillis()}-$driverName")
+        ZipFile(archive).use { zip ->
+            val entry = zip.getEntry(selectedName) ?: error("Selected driver library disappeared from the archive.")
+            require(entry.size in 1..(512L * 1024L * 1024L)) { "Driver library size is outside the supported limit." }
+            zip.getInputStream(entry).use { input ->
+                output.outputStream().use { out ->
+                    val buffer = ByteArray(64 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        total += count
+                        require(total <= 512L * 1024L * 1024L) { "Driver library expands beyond the supported size limit." }
+                        out.write(buffer, 0, count)
+                    }
+                    require(total > 0L) { "Extracted driver library is empty." }
+                }
+            }
+        }
+        return output
+    }
+
+    private fun validateArm64Elf(file: File) {
+        val header = ByteArray(64)
+        file.inputStream().use { input ->
+            var offset = 0
+            while (offset < header.size) {
+                val count = input.read(header, offset, header.size - offset)
+                if (count < 0) break
+                offset += count
+            }
+            require(offset == header.size) { "ELF header is truncated." }
+        }
+        require(header.size == 64 &&
+            header[0] == 0x7f.toByte() && header[1] == 'E'.code.toByte() &&
+            header[2] == 'L'.code.toByte() && header[3] == 'F'.code.toByte() &&
+            header[4] == 2.toByte() && header[5] == 1.toByte()) {
+            "Selected driver is not a little-endian ELF64 library."
+        }
+        val elf = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN)
+        require((elf.getShort(16).toInt() and 0xffff) == 3 &&
+            (elf.getShort(18).toInt() and 0xffff) == 183) {
+            "Selected driver is not an AArch64 ET_DYN shared library."
+        }
+    }
+
+    suspend fun removeRootDriver(packageName: String): Result<Unit> = withContext(Dispatchers.IO) {
         try {
-            val raw = android.provider.Settings.Global.getString(
-                context.contentResolver,
-                "updatable_driver_production_opt_in_apps"
-            )
-            if (!raw.isNullOrBlank() && raw != "null") {
-                return@withContext raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
-            }
-        } catch (_: Exception) {
+            require(packageName.matches(Regex("[A-Za-z0-9_.]{1,255}"))) { "Invalid target package name." }
+            val active = "$KAOS_ROOT_DIR/drivers/$packageName"
+            val backups = "$KAOS_ROOT_DIR/backups/$packageName"
+            val script = """
+                set -eu
+                ACTIVE='$active'
+                BACKUPS='$backups'
+                if [ -d "§BACKUPS" ]; then
+                    LATEST=§(ls -1d "§BACKUPS"/* 2>/dev/null | sort | tail -n 1 || true)
+                else
+                    LATEST=''
+                fi
+                rm -rf "§ACTIVE"
+                if [ -n "§LATEST" ] && [ -d "§LATEST" ]; then
+                    mv "§LATEST" "§ACTIVE"
+                    echo "RESTORED:§ACTIVE"
+                else
+                    echo "REMOVED:§ACTIVE"
+                fi
+                am force-stop '$packageName' >/dev/null 2>&1 || true
+            """.replace("§", 36.toChar().toString()).trimIndent()
+            val removed = execRoot(script)
+            if (!removed.isSuccess) throw IllegalStateException("Root driver removal failed: " + removed.combined)
+            Log.i(TAG, "Per-app Zygisk driver removed/restored for $packageName")
+            Result.success(Unit)
+        } catch (error: Exception) {
+            Log.e(TAG, "Per-app Root driver removal failed for $packageName", error)
+            Result.failure(error)
         }
-        val res = execRoot("settings get global updatable_driver_production_opt_in_apps")
-        if (!res.isSuccess || res.stdout == "null" || res.stdout.isBlank()) return@withContext emptySet()
-        res.stdout.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
     }
 
-    suspend fun updateAngleSettingRoot(packageName: String, driverType: AngleDriverType): Result<Unit> = withContext(Dispatchers.IO) {
-        val getRes = execRoot(
-            """
-            echo "PKGS=$(settings get global angle_gl_driver_selection_pkgs)"
-            echo "VALS=$(settings get global angle_gl_driver_selection_values)"
-            """.trimIndent()
-        )
-        if (!getRes.isSuccess) return@withContext Result.failure(RuntimeException(getRes.combined))
+    suspend fun isZygiskModuleInstalled(): Boolean = withContext(Dispatchers.IO) {
+        execRoot("test -s /data/adb/modules/nyawitersmbg/zygisk/arm64-v8a.so && test ! -f /data/adb/modules/nyawitersmbg/disable").isSuccess
+    }
 
-        val lines = getRes.stdout.lines()
-        val rawPkgs = lines.firstOrNull { it.startsWith("PKGS=") }?.substringAfter("PKGS=")?.trim().orEmpty()
-        val rawVals = lines.firstOrNull { it.startsWith("VALS=") }?.substringAfter("VALS=")?.trim().orEmpty()
-
-        val currentPkgs = if (rawPkgs == "null" || rawPkgs.isBlank()) mutableListOf() else rawPkgs.split(",").filter { it.isNotBlank() }.toMutableList()
-        val currentVals = if (rawVals == "null" || rawVals.isBlank()) mutableListOf() else rawVals.split(",").filter { it.isNotBlank() }.toMutableList()
-
-        val index = currentPkgs.indexOf(packageName)
-        if (index >= 0) {
-            if (driverType == AngleDriverType.DEFAULT) {
-                currentPkgs.removeAt(index)
-                if (index < currentVals.size) currentVals.removeAt(index)
-            } else {
-                if (index < currentVals.size) currentVals[index] = driverType.value else currentVals.add(driverType.value)
-            }
-        } else if (driverType != AngleDriverType.DEFAULT) {
-            currentPkgs.add(packageName)
-            currentVals.add(driverType.value)
-        }
-
-        val setScript = buildString {
-            if (currentPkgs.isEmpty()) {
-                appendLine("settings delete global angle_gl_driver_selection_pkgs")
-                appendLine("settings delete global angle_gl_driver_selection_values")
-            } else {
-                appendLine("settings put global angle_gl_driver_selection_pkgs '${currentPkgs.joinToString(",")}'")
-                appendLine("settings put global angle_gl_driver_selection_values '${currentVals.joinToString(",")}'")
-            }
-        }
-        val setRes = execRoot(setScript)
-        if (setRes.isSuccess) Result.success(Unit) else Result.failure(RuntimeException(setRes.combined))
+    suspend fun getStagedRootPackages(): Set<String> = withContext(Dispatchers.IO) {
+        val result = execRoot("ls -1 '$KAOS_ROOT_DIR/drivers' 2>/dev/null")
+        if (!result.isSuccess) return@withContext emptySet()
+        result.stdout.lines()
+            .map { it.trim() }
+            .filter { it.matches(Regex("[A-Za-z0-9_.]{1,255}")) }
+            .toSet()
     }
 
     suspend fun getDriverConfigRoot(packageName: String): String = withContext(Dispatchers.IO) {
+        val rootConfig = execRoot("cat '$KAOS_ROOT_DIR/drivers/$packageName/driver.json' 2>/dev/null")
+        if (rootConfig.isSuccess && rootConfig.stdout.isNotBlank()) {
+            return@withContext rootConfig.stdout
+        }
         val localDownloadCfg = File("/sdcard/Download/NyawitersMBG/configs/$packageName.json")
         if (localDownloadCfg.exists() && localDownloadCfg.canRead()) {
             return@withContext localDownloadCfg.readText()
@@ -512,7 +404,7 @@ class RootDriverManager(
         val takeCount = if (maxLines in 10..500) maxLines else 150
         val script = """
             PID=$(pidof "$packageName" 2>/dev/null | awk '{print ${'$'}1}')
-            OUT=$(logcat -d -s NyawitersMBG-Bootstrap NyawitersMBG-Bridge NyawitersMBG-PLTHook Turnip freedreno vulkan Adreno MESA TU GraphicsEnvironment | tail -n $takeCount)
+            OUT=$(logcat -d -s NyawitersMBG-Bootstrap NyawitersMBG-Bridge NyawitersMBG-Zygisk NyawitersMBG-PLTHook Turnip freedreno vulkan Adreno MESA TU GraphicsEnvironment | tail -n $takeCount)
             if [ -n "${'$'}OUT" ]; then
                 echo "${'$'}OUT"
             elif [ -n "${'$'}PID" ]; then
@@ -531,53 +423,4 @@ class RootDriverManager(
         res.stdout.trim().split("\\s+".toRegex()).firstOrNull()?.toIntOrNull() ?: -1
     }
 
-    private suspend fun writeRootDriverConfigs(packageName: String, configJson: String) {
-        try {
-            val dlDir = File("/sdcard/Download/NyawitersMBG/configs").apply { mkdirs() }
-            File(dlDir, "$packageName.json").writeText(configJson)
-        } catch (_: Exception) {
-        }
-        val escaped = configJson.replace("'", "'\\''")
-        execRoot(
-            """
-            mkdir -p "/data/local/tmp/nyawitersmbg/$packageName"
-            mkdir -p "/sdcard/Download/NyawitersMBG/configs"
-            printf '%s' '$escaped' > "/data/local/tmp/nyawitersmbg/$packageName/nyawitersmbg_driver_config.json"
-            printf '%s' '$escaped' > "/sdcard/Download/NyawitersMBG/configs/$packageName.json"
-            chmod -R 777 "/data/local/tmp/nyawitersmbg/$packageName"
-            """.trimIndent()
-        )
-    }
-
-    private fun extractVulkanSoFromZip(driverZip: File, libraryNameHint: String, destFile: File) {
-        ZipFile(driverZip).use { zip ->
-            var targetLibName = libraryNameHint
-
-            // Check meta.json inside the zip first
-            val metaEntry = zip.getEntry("meta.json")
-            if (metaEntry != null) {
-                try {
-                    val metaStr = zip.getInputStream(metaEntry).bufferedReader().use { it.readText() }
-                    val json = JSONObject(metaStr)
-                    val metaLib = json.optString("libraryName", "")
-                    if (metaLib.isNotBlank()) {
-                        targetLibName = metaLib
-                    }
-                } catch (_: Exception) {
-                }
-            }
-
-            val entries = zip.entries().asSequence().toList()
-            val chosenEntry = entries.firstOrNull { !it.isDirectory && it.name.substringAfterLast('/') == targetLibName }
-                ?: entries.firstOrNull { !it.isDirectory && it.name.endsWith(".so", ignoreCase = true) && it.name.contains("vulkan", ignoreCase = true) }
-                ?: entries.firstOrNull { !it.isDirectory && it.name.endsWith(".so", ignoreCase = true) }
-                ?: throw IllegalArgumentException("No Vulkan .so library found inside ${driverZip.name}")
-
-            zip.getInputStream(chosenEntry).use { input ->
-                destFile.outputStream().use { output ->
-                    input.copyTo(output)
-                }
-            }
-        }
-    }
 }

@@ -21,16 +21,6 @@ interface IPrivilegedService {
     void forceStop(String packageName);
 
     /**
-     * Sets a Settings.Global value (e.g. angle_gl_driver_selection_pkgs).
-     */
-    void setGlobalSetting(String key, String value);
-
-    /**
-     * Reads a Settings.Global value.
-     */
-    String getGlobalSetting(String key);
-
-    /**
      * Stages a custom driver zip and configuration into the app's accessible staging directory
      * (/data/local/tmp/kaosgfx/<packageName>/).
      */

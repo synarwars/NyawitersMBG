@@ -82,3 +82,15 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
+
+
+tasks.register<Copy>("copyZygiskPayloadToAssets") {
+    dependsOn(":bridge:packageZygiskModule")
+    from(rootProject.file("bridge/build/outputs/zygisk/nyawitersmbg-zygisk-payload.zip"))
+    into(layout.projectDirectory.dir("src/main/assets"))
+    rename { "nyawitersmbg-zygisk-payload.zip" }
+}
+
+tasks.named("preBuild").configure {
+    dependsOn("copyZygiskPayloadToAssets")
+}

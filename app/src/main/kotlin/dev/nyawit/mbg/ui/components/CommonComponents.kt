@@ -12,6 +12,7 @@ import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -22,6 +23,7 @@ import androidx.compose.ui.window.Dialog
 import dev.nyawit.mbg.drivers.AdrenoGpu
 import dev.nyawit.mbg.drivers.CompatibilityStatus
 import dev.nyawit.mbg.drivers.DriverMetadata
+import dev.nyawit.mbg.drivers.UniversalGpuDetector
 import dev.nyawit.mbg.drivers.DriverType
 import dev.nyawit.mbg.privileged.ModePreference
 import dev.nyawit.mbg.privileged.OperatingMode
@@ -83,42 +85,46 @@ fun PrivilegeModeBanner(
         }
 
         OperatingMode.SHIZUKU -> {
-            if (rootStatus.isRootAvailable) {
-                Card(
-                    modifier = modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = PrimaryBlue.copy(alpha = 0.14f))
+            Card(
+                modifier = modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = PrimaryBlue.copy(alpha = 0.14f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.CheckCircle,
-                            contentDescription = null,
-                            tint = PrimaryBlue,
-                            modifier = Modifier.size(24.dp)
+                    Icon(
+                        imageVector = Icons.Default.CheckCircle,
+                        contentDescription = null,
+                        tint = PrimaryBlue,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Shizuku Mode Active",
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp,
+                            color = TextPrimary
                         )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Shizuku Mode Active (APK Patching)",
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 13.sp,
-                                color = TextPrimary
-                            )
-                            Text(
-                                text = "Root (${rootStatus.providerName}) is also available for Zero-Patch mode.",
-                                fontSize = 11.sp,
-                                color = TextSecondary
-                            )
-                        }
+                        Text(
+                            text = if (rootStatus.isRootAvailable) {
+                                "Shizuku is connected. Root execution is also available through ${rootStatus.providerName}; per-app Zygisk injection is enabled."
+                            } else {
+                                "Shizuku shell operations are available. Native per-app driver injection requires Root or shell su access; no APK signing is used."
+                            },
+                            fontSize = 11.sp,
+                            color = TextSecondary
+                        )
+                    }
+                    if (rootStatus.isRootAvailable) {
                         Button(
                             onClick = { onChangeModePreference(ModePreference.ROOT) },
                             colors = ButtonDefaults.buttonColors(containerColor = PrimaryNeon),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                         ) {
-                            Text("Switch to Root", color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text("Use Root", color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -148,15 +154,15 @@ fun ShizukuBanner(
             WarningOrange.copy(alpha = 0.15f),
             Icons.Default.Warning,
             "Root or Shizuku Permission Required",
-            "Grant Root access (for Zero-Patch mode) or Shizuku permission (for Non-Root APK patching).",
+            "Grant Shizuku permission for shell operations. Root or shell su access is needed only for native per-app injection.",
             "Grant Shizuku"
         )
         ShizukuState.UNAVAILABLE -> Tuple5(
             ErrorRed.copy(alpha = 0.15f),
             Icons.Default.Warning,
             "Privilege Engine Not Connected",
-            "Grant Root in KernelSU/Magisk (Zero APK Patch) or start Shizuku (Non-Root APK Patch).",
-            null
+            "Start Shizuku to enable shell operations. Root is required only for native per-app injection.",
+            "Open Shizuku"
         )
         ShizukuState.READY -> Tuple5(
             SuccessGreen.copy(alpha = 0.15f),
@@ -277,7 +283,14 @@ fun GpuSupportBadges(
     detectedGpu: AdrenoGpu,
     modifier: Modifier = Modifier
 ) {
-    val compat = driver.gpuSupport.isCompatibleWith(detectedGpu)
+    val universalGpu = remember(detectedGpu.rawRenderer, detectedGpu.socModel) {
+        UniversalGpuDetector.detect(detectedGpu.rawRenderer, socModel = detectedGpu.socModel)
+    }
+    val compat = if (driver.artifactInventory.detectedAbis.isNotEmpty()) {
+        driver.gpuSupport.isCompatibleWith(universalGpu, driver.artifactInventory, Build.SUPPORTED_ABIS.toList())
+    } else {
+        driver.gpuSupport.isCompatibleWith(universalGpu)
+    }
     Row(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -299,7 +312,7 @@ fun GpuSupportBadges(
             SimpleBadge(text = label, color = badgeColor)
         }
         if (compat == CompatibilityStatus.INCOMPATIBLE) {
-            SimpleBadge(text = "Incompatible with ${detectedGpu.gen.label}", color = ErrorRed)
+            SimpleBadge(text = "GPU Incompatible", color = ErrorRed)
         }
     }
 }
@@ -312,8 +325,8 @@ fun StatusBadge(
     modifier: Modifier = Modifier
 ) {
     val (label, bg, fg) = when {
-        isRootActive -> Triple("Root Driver Active (Zero Patch)", PrimaryNeon.copy(alpha = 0.2f), PrimaryNeon)
-        isPatched -> Triple("Custom Driver Active (Patched)", PrimaryBlue.copy(alpha = 0.2f), PrimaryBlue)
+        isRootActive -> Triple("Legacy Root Opt-In (Unverified)", WarningOrange.copy(alpha = 0.2f), WarningOrange)
+        isPatched -> Triple("APK Patched — Runtime Unverified", PrimaryBlue.copy(alpha = 0.2f), PrimaryBlue)
         isDenylisted -> Triple("Anti-Cheat Protected", ErrorRed.copy(alpha = 0.2f), ErrorRed)
         else -> Triple("Stock Driver", SurfaceVariantDark, TextSecondary)
     }

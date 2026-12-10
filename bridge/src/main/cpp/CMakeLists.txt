@@ -33,3 +33,15 @@ target_link_libraries(nyawitersmbg_bridge PRIVATE
     log
     dl
 )
+
+# Zygisk module is a separate shared object; it does not link app-only hook libraries.
+add_library(nyawitersmbg_zygisk SHARED
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../../../zygisk/native/zygisk_module.cpp
+)
+target_include_directories(nyawitersmbg_zygisk PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../../../zygisk/include
+)
+target_compile_options(nyawitersmbg_zygisk PRIVATE -fvisibility=hidden)
+target_link_options(nyawitersmbg_zygisk PRIVATE "-Wl,-z,max-page-size=16384")
+target_include_directories(nyawitersmbg_zygisk PRIVATE "${ADRENOTOOLS_DIR}/include")
+target_link_libraries(nyawitersmbg_zygisk PRIVATE adrenotools android log dl)

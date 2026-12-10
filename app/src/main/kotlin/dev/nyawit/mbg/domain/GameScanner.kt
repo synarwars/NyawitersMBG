@@ -8,7 +8,6 @@ import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.os.Build
-import android.provider.Settings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -30,7 +29,10 @@ data class GameApp(
         get() = isPatched || isRootActive
 }
 
-class GameScanner(private val context: Context) {
+class GameScanner(
+    private val context: Context,
+    private val rootPackagesProvider: suspend () -> Set<String> = { emptySet() }
+) {
 
     companion object {
         private const val BOOTSTRAP_FACTORY = "dev.nyawit.mbg.bootstrap.TurnipAppComponentFactory"
@@ -52,34 +54,9 @@ class GameScanner(private val context: Context) {
         )
     }
 
-    private fun readRootOptedInApps(): Set<String> {
-        val result = mutableSetOf<String>()
-        try {
-            val optIn = Settings.Global.getString(
-                context.contentResolver,
-                "updatable_driver_production_opt_in_apps"
-            )
-            if (!optIn.isNullOrBlank() && optIn != "null") {
-                optIn.split(",").map { it.trim() }.filter { it.isNotEmpty() }.forEach { result.add(it) }
-            }
-        } catch (_: Exception) {
-        }
-
-        // Also check /sdcard/Download/NyawitersMBG/configs/*.json for mode=="root"
-        try {
-            val configsDir = File("/sdcard/Download/NyawitersMBG/configs")
-            val files = configsDir.listFiles { _, name -> name.endsWith(".json") } ?: emptyArray()
-            for (f in files) {
-                val pkg = f.nameWithoutExtension
-                val text = f.readText()
-                if (text.contains("\"mode\"") && text.contains("\"root\"")) {
-                    result.add(pkg)
-                }
-            }
-        } catch (_: Exception) {
-        }
-        return result
-    }
+    private suspend fun readRootOptedInApps(): Set<String> = runCatching {
+        rootPackagesProvider()
+    }.getOrDefault(emptySet())
 
     suspend fun scanGames(includeAllApps: Boolean = false): List<GameApp> = withContext(Dispatchers.IO) {
         val pm = context.packageManager
