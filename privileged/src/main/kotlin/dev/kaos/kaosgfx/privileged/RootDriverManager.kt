@@ -20,13 +20,6 @@ data class RootStatus(
     val viaShellBridge: Boolean = false
 )
 
-data class CarrierInfo(
-    val packageName: String,
-    val codePath: String,
-    val libArm64Dir: String,
-    val requiresOverlayMount: Boolean
-)
-
 class RootDriverManager(
     private val context: Context,
     private val shizukuServiceProvider: suspend () -> IPrivilegedService? = { null }
@@ -36,12 +29,6 @@ class RootDriverManager(
         private const val KAOS_ROOT_DIR = "/data/adb/nyawitersmbg"
         private const val STOCK_PROP_FILE = "$KAOS_ROOT_DIR/stock_driver_prop"
 
-        private val CANDIDATE_CARRIERS = listOf(
-            "com.google.android.apps.wellbeing",
-            "com.google.android.tts",
-            "com.google.android.gms",
-            "com.google.android.ext.services"
-        )
     }
 
     data class ShellResult(val exitCode: Int, val stdout: String, val stderr: String) {
@@ -159,144 +146,6 @@ class RootDriverManager(
         )
     }
 
-    /**
-     * Resolves a preinstalled system package that satisfies all 5 Android GraphicsEnvironment.chooseDriver
-     * checks:
-     * 1. FLAG_SYSTEM (MATCH_SYSTEM_ONLY)
-     * 2. forceQueryable=true (visible to untrusted_app without <queries>)
-     * 3. targetSdkVersion >= 26
-     * 4. primaryCpuAbi == arm64-v8a
-     * 5. applicationInfo.metaData != null
-     */
-    suspend fun resolveCarrierPackage(): Result<CarrierInfo> = withContext(Dispatchers.IO) {
-        val pm = context.packageManager
-        for (pkg in CANDIDATE_CARRIERS) {
-            try {
-                val pkgInfo = pm.getPackageInfo(
-                    pkg,
-                    android.content.pm.PackageManager.MATCH_SYSTEM_ONLY or
-                        android.content.pm.PackageManager.GET_META_DATA
-                )
-                val appInfo = pkgInfo.applicationInfo ?: continue
-                if (appInfo.metaData == null) continue
-                val sourceDir = appInfo.sourceDir ?: continue
-                val codePath = File(sourceDir).parentFile?.absolutePath ?: continue
-                val nativeLibDir = appInfo.nativeLibraryDir ?: "$codePath/lib/arm64"
-                if (!nativeLibDir.endsWith("arm64") && !nativeLibDir.contains("arm64")) continue
-
-                val isOnDataPartition = codePath.startsWith("/data/")
-                return@withContext Result.success(
-                    CarrierInfo(
-                        packageName = pkg,
-                        codePath = codePath,
-                        libArm64Dir = "$codePath/lib/arm64",
-                        requiresOverlayMount = !isOnDataPartition
-                    )
-                )
-            } catch (_: Exception) {
-            }
-        }
-
-        // Fallback: scan all installed system packages for a qualifying carrier
-        try {
-            val installed = pm.getInstalledPackages(
-                android.content.pm.PackageManager.MATCH_SYSTEM_ONLY or
-                    android.content.pm.PackageManager.GET_META_DATA
-            )
-            val match = installed
-                .mapNotNull { info ->
-                    val app = info.applicationInfo ?: return@mapNotNull null
-                    val src = app.sourceDir ?: return@mapNotNull null
-                    val codePath = File(src).parentFile?.absolutePath ?: return@mapNotNull null
-                    val nlib = app.nativeLibraryDir ?: ""
-                    if (app.metaData != null && app.targetSdkVersion >= 26 && nlib.endsWith("/arm64")) {
-                        CarrierInfo(
-                            packageName = info.packageName,
-                            codePath = codePath,
-                            libArm64Dir = nlib,
-                            requiresOverlayMount = !codePath.startsWith("/data/")
-                        )
-                    } else null
-                }
-                .sortedBy { it.requiresOverlayMount } // Prefer /data/app carriers first
-                .firstOrNull()
-
-            if (match != null) {
-                return@withContext Result.success(match)
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed scanning system packages for carrier", e)
-        }
-
-        Result.failure(IllegalStateException("No suitable system GraphicsEnvironment carrier package found"))
-    }
-
-    /**
-     * Installs the bundled Zygisk payload through the active root manager.
-     * Returns true when a new installation was staged and a reboot is required.
-     */
-    private suspend fun ensureZygiskModuleInstalled(): Result<Boolean> = withContext(Dispatchers.IO) {
-        try {
-            val stateScript = """
-                ACTIVE='/data/adb/modules/nyawitersmbg'
-                PENDING='/data/adb/modules_update/nyawitersmbg'
-                if [ -s "§ACTIVE/zygisk/arm64-v8a.so" ]; then
-                    if [ -f "§ACTIVE/disable" ]; then echo DISABLED; else echo ACTIVE; fi
-                elif [ -s "§PENDING/zygisk/arm64-v8a.so" ]; then
-                    echo PENDING
-                else
-                    echo MISSING
-                fi
-            """.replace("§", 36.toChar().toString()).trimIndent()
-            val state = execRoot(stateScript)
-            when (state.stdout.trim()) {
-                "ACTIVE" -> return@withContext Result.success(false)
-                "DISABLED" -> return@withContext Result.failure(IllegalStateException("NyawitersMBG Zygisk module is disabled in the root manager. Enable it and reboot."))
-                "PENDING" -> return@withContext Result.failure(IllegalStateException("NyawitersMBG Zygisk module installation is pending. Reboot Android before applying a driver."))
-            }
-
-            val localZip = File(context.cacheDir, "nyawitersmbg-zygisk-payload.zip")
-            context.assets.open("nyawitersmbg-zygisk-payload.zip").use { input ->
-                localZip.outputStream().use { output -> input.copyTo(output) }
-            }
-            require(localZip.isFile && localZip.length() > 0L) { "Bundled Zygisk installer payload is empty." }
-            val remoteZip = "/data/local/tmp/nyawitersmbg-zygisk-payload.zip"
-            val stageCommand = "mkdir -p /data/local/tmp && cp '" + localZip.absolutePath + "' '" + remoteZip + "' && chmod 0644 '" + remoteZip + "'"
-            val staged = execRoot(stageCommand)
-            if (!staged.isSuccess) throw IllegalStateException("Could not stage Zygisk installer: " + staged.combined)
-
-            val installScript = """
-                ZIP='$remoteZip'
-                if command -v magisk >/dev/null 2>&1; then
-                    magisk --install-module "§ZIP"
-                elif [ -x /data/adb/magisk/magisk ]; then
-                    /data/adb/magisk/magisk --install-module "§ZIP"
-                elif [ -x /data/adb/ksud ]; then
-                    /data/adb/ksud module install "§ZIP"
-                elif command -v ksud >/dev/null 2>&1; then
-                    ksud module install "§ZIP"
-                elif [ -x /data/adb/apd ]; then
-                    /data/adb/apd module install "§ZIP"
-                else
-                    echo "No supported Magisk, KernelSU, or APatch module installer was found."
-                    exit 44
-                fi
-            """.replace("§", 36.toChar().toString()).trimIndent()
-            val install = execRoot(installScript)
-            if (!install.isSuccess) throw IllegalStateException("Zygisk module installation failed: " + install.combined)
-            val verified = execRoot("test -s /data/adb/modules_update/nyawitersmbg/zygisk/arm64-v8a.so || test -s /data/adb/modules/nyawitersmbg/zygisk/arm64-v8a.so")
-            if (!verified.isSuccess) throw IllegalStateException("Root manager did not stage the NyawitersMBG Zygisk module. " + install.combined)
-            Result.success(true)
-        } catch (error: Exception) {
-            Log.e(TAG, "Zygisk module installation failed", error)
-            Result.failure(error)
-        }
-    }
-
-    /**
-     * Extracts the Vulkan driver `.so` from [driverZip] and applies it per-app via Root
-     * WITHOUT modifying or reinstalling the target APK.
-     */
     suspend fun applyRootDriver(
         packageName: String,
         driverZip: File,
@@ -470,23 +319,7 @@ class RootDriverManager(
         }
     }
 
-    suspend fun getOptedInRootPackages(): Set<String> = withContext(Dispatchers.IO) {
-        try {
-            val raw = android.provider.Settings.Global.getString(
-                context.contentResolver,
-                "updatable_driver_production_opt_in_apps"
-            )
-            if (!raw.isNullOrBlank() && raw != "null") {
-                return@withContext raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
-            }
-        } catch (_: Exception) {
-        }
-        val res = execRoot("settings get global updatable_driver_production_opt_in_apps")
-        if (!res.isSuccess || res.stdout == "null" || res.stdout.isBlank()) return@withContext emptySet()
-        res.stdout.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
-    }
-
-        suspend fun isZygiskModuleInstalled(): Boolean = withContext(Dispatchers.IO) {
+    suspend fun isZygiskModuleInstalled(): Boolean = withContext(Dispatchers.IO) {
         execRoot("test -s /data/adb/modules/nyawitersmbg/zygisk/arm64-v8a.so && test ! -f /data/adb/modules/nyawitersmbg/disable").isSuccess
     }
 
