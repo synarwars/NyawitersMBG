@@ -118,6 +118,7 @@ bool copy_file_if_identical_or_absent(const std::string &src, const std::string 
             if (na <= 0) break;
             if (memcmp(a.data(), b.data(), static_cast<size_t>(na)) != 0) same = false;
         }
+        if (same) fchmod(existing, 0755);
         close(existing); close(in); return same;
     }
     std::string tmp = dst + ".nyawitersmbg.tmp";
@@ -131,7 +132,7 @@ bool copy_file_if_identical_or_absent(const std::string &src, const std::string 
         if (n == 0) break;
         ok = write_all(out, buffer, static_cast<size_t>(n));
     }
-    if (ok) ok = fchown(out, 0, 0) == 0 && fchmod(out, 0644) == 0 && fsync(out) == 0;
+    if (ok) ok = fchown(out, 0, 0) == 0 && fchmod(out, 0755) == 0 && fsync(out) == 0;
     close(in); close(out);
     if (ok) {
         if (link(tmp.c_str(), dst.c_str()) != 0) ok = false;
@@ -169,7 +170,7 @@ bool copy_driver_for_app(const std::string &src, const std::string &app_data, ui
         if (n == 0) break;
         ok = write_all(out, buffer, static_cast<size_t>(n));
     }
-    if (ok) ok = fchown(out, uid, gid) == 0 && fchmod(out, 0644) == 0 && fsync(out) == 0;
+    if (ok) ok = fchown(out, uid, gid) == 0 && fchmod(out, 0755) == 0 && fsync(out) == 0;
     close(in); close(out);
     if (!ok || rename(tmp.c_str(), dest.c_str()) != 0) { unlink(tmp.c_str()); return false; }
     out_dir = target;
