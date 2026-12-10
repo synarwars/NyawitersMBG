@@ -69,6 +69,31 @@ class DriverArtifactScannerTest {
         }
     }
 
+    @Test
+    fun scansStandaloneSourceAndAndroidArchiveVariants() {
+        val source = File.createTempFile("driver-source", ".cpp")
+        val archive = File.createTempFile("driver-bundle", ".aar")
+        try {
+            source.writeText("int driver_probe() { return 1; }")
+            val sourceInventory = DriverArtifactScanner.scan(source)
+            assertEquals(listOf(source.name), sourceInventory.textFiles)
+            assertTrue(sourceInventory.textContents[source.name]?.contains("driver_probe") == true)
+
+            ZipOutputStream(archive.outputStream()).use { zip ->
+                zip.putNextEntry(ZipEntry("jni/arm64-v8a/libvulkan_vendor.so"))
+                zip.write(minimalArm64Elf())
+                zip.closeEntry()
+            }
+            val archiveInventory = DriverArtifactScanner.scan(archive)
+            assertEquals(1, archiveInventory.archiveEntries)
+            assertEquals(listOf("jni/arm64-v8a/libvulkan_vendor.so"), archiveInventory.nativeLibraries)
+            assertEquals(listOf("arm64-v8a"), archiveInventory.detectedAbis)
+        } finally {
+            source.delete()
+            archive.delete()
+        }
+    }
+
     private fun minimalArm64Elf(): ByteArray {
         val bytes = ByteArray(64)
         bytes[0] = 0x7f
