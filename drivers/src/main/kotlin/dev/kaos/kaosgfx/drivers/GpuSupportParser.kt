@@ -50,7 +50,7 @@ data class GpuSupport(
     fun isCompatibleWith(gpu: AdrenoGpu): CompatibilityStatus {
         if (gpu.gen == AdrenoGen.UNKNOWN) return CompatibilityStatus.UNVERIFIED
         if (confidence == SupportConfidence.UNVERIFIED ||
-            (supportedGens.isEmpty() && tentativeGens.isEmpty())
+            (supportedGens.isEmpty() && tentativeGens.isEmpty() && supportedVendors.isEmpty())
         ) {
             return CompatibilityStatus.UNVERIFIED
         }
@@ -177,16 +177,16 @@ object GpuSupportParser {
         val parsed = parseAdreno(assetName, releaseName, tagName, bodyText, sourceRepo, siblingAssetNames)
         val text = "$assetName $releaseName $tagName $bodyText"
         val vendors = linkedSetOf<GpuVendor>()
-        if (Regex("""\\b(adreno|qualcomm|qcom)\\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)) vendors += GpuVendor.QUALCOMM
-        if (Regex("""\\b(mali|immortalis|arm gpu)\\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)) vendors += GpuVendor.ARM
-        if (Regex("""\\b(xclipse|samsung gpu)\\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)) vendors += GpuVendor.SAMSUNG
-        if (Regex("""\\b(powervr|imagination)\\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)) vendors += GpuVendor.IMAGINATION
-        if (Regex("""\\b(nvidia|tegra|geforce)\\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)) vendors += GpuVendor.NVIDIA
-        if (Regex("""\\b(radeon|amd gpu)\\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)) vendors += GpuVendor.AMD
-        if (Regex("""\\b(intel iris|intel uhd|intel gpu)\\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)) vendors += GpuVendor.INTEL
-        val abis = Regex("""\\b(arm64-v8a|armeabi-v7a|x86_64|x86|riscv64)\\b""", RegexOption.IGNORE_CASE)
+        if (Regex("""\b(adreno|qualcomm|qcom)\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)) vendors += GpuVendor.QUALCOMM
+        if (Regex("""\b(mali|immortalis|arm gpu)\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)) vendors += GpuVendor.ARM
+        if (Regex("""\b(xclipse|samsung gpu)\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)) vendors += GpuVendor.SAMSUNG
+        if (Regex("""\b(powervr|imagination)\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)) vendors += GpuVendor.IMAGINATION
+        if (Regex("""\b(nvidia|tegra|geforce)\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)) vendors += GpuVendor.NVIDIA
+        if (Regex("""\b(radeon|amd gpu)\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)) vendors += GpuVendor.AMD
+        if (Regex("""\b(intel iris|intel uhd|intel gpu)\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)) vendors += GpuVendor.INTEL
+        val abis = Regex("""\b(arm64-v8a|armeabi-v7a|x86_64|x86|riscv64)\b""", RegexOption.IGNORE_CASE)
             .findAll(text).map { it.value.lowercase() }.toSet()
-        val minApi = Regex("""(?:android|api)\\s*(?:>=|:)?\\s*(\\d{2})""", RegexOption.IGNORE_CASE).find(text)?.groupValues?.get(1)?.toIntOrNull()
+        val minApi = Regex("""(?:android|api)\s*(?:>=|:)?\s*(\d{2})""", RegexOption.IGNORE_CASE).find(text)?.groupValues?.get(1)?.toIntOrNull()
         return parsed.copy(supportedVendors = vendors, supportedAbis = abis, minAndroidApi = minApi)
     }
 
