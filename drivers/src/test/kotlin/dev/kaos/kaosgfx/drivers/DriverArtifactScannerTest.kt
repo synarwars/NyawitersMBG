@@ -28,6 +28,8 @@ class DriverArtifactScannerTest {
 
             val inventory = DriverArtifactScanner.scan(archive)
             assertEquals(3, inventory.archiveEntries)
+            assertEquals(setOf("meta.json", "arm64-v8a/libvulkan_test.so", "README.txt"), inventory.files.toSet())
+            assertEquals(1, inventory.fileTypes["txt"])
             assertEquals(listOf("meta.json"), inventory.jsonFiles)
             assertEquals(listOf("arm64-v8a/libvulkan_test.so"), inventory.nativeLibraries)
             assertEquals(listOf("arm64-v8a"), inventory.detectedAbis)
