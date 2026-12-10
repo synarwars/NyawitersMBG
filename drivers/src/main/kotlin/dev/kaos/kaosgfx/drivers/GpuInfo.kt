@@ -234,11 +234,11 @@ data class UniversalGpuInfo(
 /** Vendor-neutral GPU classification; never assumes Qualcomm or a specific handset. */
 object UniversalGpuDetector {
     fun detect(renderer: String, manufacturer: String = "", hardware: String = "", socModel: String = ""): UniversalGpuInfo {
-        val signal = "$renderer $manufacturer $hardware $socModel".lowercase()
+        val signal = "$renderer $hardware $socModel".lowercase()
         val vendor = when {
-            Regex("""\b(adreno|qualcomm|qcom)\b""").containsMatchIn(signal) -> GpuVendor.QUALCOMM
-            Regex("""\b(mali|immortalis|arm)\b""").containsMatchIn(signal) -> GpuVendor.ARM
-            Regex("""\b(xclipse|samsung)\b""").containsMatchIn(signal) -> GpuVendor.SAMSUNG
+            Regex("""\b(adreno|qualcomm|qcom|sm\d{4})\b""").containsMatchIn(signal) -> GpuVendor.QUALCOMM
+            Regex("""\b(mali|immortalis)\b""").containsMatchIn(signal) -> GpuVendor.ARM
+            Regex("""\bxclipse\b""").containsMatchIn(signal) -> GpuVendor.SAMSUNG
             Regex("""\b(powervr|imagination)\b""").containsMatchIn(signal) -> GpuVendor.IMAGINATION
             Regex("""\b(nvidia|tegra|geforce)\b""").containsMatchIn(signal) -> GpuVendor.NVIDIA
             Regex("""\b(radeon|amd)\b""").containsMatchIn(signal) -> GpuVendor.AMD
