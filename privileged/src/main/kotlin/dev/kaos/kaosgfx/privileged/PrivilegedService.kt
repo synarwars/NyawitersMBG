@@ -211,9 +211,14 @@ class PrivilegedService : IPrivilegedService.Stub() {
                 Log.i(TAG, "No driver zip path provided for $packageName; using config-only routing.")
             }
 
-            // Ensure world-readability across UID and sandbox boundaries
-            executeCommand(listOf("chmod", "777", "/data/local/tmp/nyawitersmbg"))
-            executeCommand(listOf("chmod", "-R", "777", stagingDir.absolutePath))
+            // Target processes only need read/execute access to staged artifacts.
+            // Avoid world-writable directories and files.
+            executeCommand(listOf("chmod", "755", stagingRoot.absolutePath))
+            executeCommand(listOf("chmod", "755", stagingDir.absolutePath))
+            executeCommand(listOf("chmod", "644", configFile.absolutePath))
+            File(stagingDir, "driver.zip").takeIf { it.exists() }?.let {
+                executeCommand(listOf("chmod", "644", it.absolutePath))
+            }
 
             // Fallback staging location: /sdcard/Android/data/<packageName>/files/nyawitersmbg
             try {
@@ -225,7 +230,7 @@ class PrivilegedService : IPrivilegedService.Stub() {
                 if (!driverZipPath.isNullOrEmpty() && File(driverZipPath).exists()) {
                     File(driverZipPath).copyTo(File(fallbackDir, "driver.zip"), overwrite = true)
                 }
-                executeCommand(listOf("chmod", "-R", "777", fallbackDir.absolutePath))
+                // App-specific external-storage fallback is governed by Android scoped-storage permissions.
             } catch (ignored: Exception) {}
 
             Log.i(TAG, "Successfully staged driver bundle for $packageName at ${stagingDir.absolutePath}")
