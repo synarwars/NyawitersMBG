@@ -57,7 +57,7 @@ object DriverArtifactScanner {
         }
         return when {
             file.isDirectory -> scanDirectory(file)
-            file.extension.equals("zip", true) || file.extension.equals("apk", true) -> scanArchive(file)
+            file.extension.equals("zip", true) || file.extension.equals("apk", true) || file.extension.equals("adpkg", true) -> scanArchive(file)
             file.extension.equals("so", true) -> try {
                 val elf = inspectElf(file.name, readBounded(file, MAX_NATIVE_BYTES))
                 ArtifactInventory(
