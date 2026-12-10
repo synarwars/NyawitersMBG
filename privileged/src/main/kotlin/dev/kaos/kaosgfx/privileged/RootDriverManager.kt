@@ -232,6 +232,65 @@ class RootDriverManager(
     }
 
     /**
+     * Installs the bundled Zygisk payload through the active root manager.
+     * Returns true when a new installation was staged and a reboot is required.
+     */
+    private suspend fun ensureZygiskModuleInstalled(): Result<Boolean> = withContext(Dispatchers.IO) {
+        try {
+            val state = execRoot("""
+                ACTIVE='/data/adb/modules/nyawitersmbg'
+                PENDING='/data/adb/modules_update/nyawitersmbg'
+                if [ -s "$ACTIVE/zygisk/arm64-v8a.so" ]; then
+                    if [ -f "$ACTIVE/disable" ]; then echo DISABLED; else echo ACTIVE; fi
+                elif [ -s "$PENDING/zygisk/arm64-v8a.so" ]; then
+                    echo PENDING
+                else
+                    echo MISSING
+                fi
+            """.trimIndent())
+            when (state.stdout.trim()) {
+                "ACTIVE" -> return@withContext Result.success(false)
+                "DISABLED" -> return@withContext Result.failure(IllegalStateException("NyawitersMBG Zygisk module is disabled in the root manager. Enable it and reboot."))
+                "PENDING" -> return@withContext Result.failure(IllegalStateException("NyawitersMBG Zygisk module installation is pending. Reboot Android before applying a driver."))
+            }
+
+            val localZip = File(context.cacheDir, "nyawitersmbg-zygisk-payload.zip")
+            context.assets.open("nyawitersmbg-zygisk-payload.zip").use { input ->
+                localZip.outputStream().use { output -> input.copyTo(output) }
+            }
+            require(localZip.isFile && localZip.length() > 0L) { "Bundled Zygisk installer payload is empty." }
+            val remoteZip = "/data/local/tmp/nyawitersmbg-zygisk-payload.zip"
+            val staged = execRoot("mkdir -p /data/local/tmp && cp '${localZip.absolutePath}' '$remoteZip' && chmod 0644 '$remoteZip'")
+            if (!staged.isSuccess) throw IllegalStateException("Could not stage Zygisk installer: " + staged.combined)
+
+            val install = execRoot("""
+                ZIP='$remoteZip'
+                if command -v magisk >/dev/null 2>&1; then
+                    magisk --install-module "$ZIP"
+                elif [ -x /data/adb/magisk/magisk ]; then
+                    /data/adb/magisk/magisk --install-module "$ZIP"
+                elif [ -x /data/adb/ksud ]; then
+                    /data/adb/ksud module install "$ZIP"
+                elif command -v ksud >/dev/null 2>&1; then
+                    ksud module install "$ZIP"
+                elif [ -x /data/adb/apd ]; then
+                    /data/adb/apd module install "$ZIP"
+                else
+                    echo "No supported Magisk, KernelSU, or APatch module installer was found."
+                    exit 44
+                fi
+            """.trimIndent())
+            if (!install.isSuccess) throw IllegalStateException("Zygisk module installation failed: " + install.combined)
+            val verified = execRoot("test -s /data/adb/modules_update/nyawitersmbg/zygisk/arm64-v8a.so || test -s /data/adb/modules/nyawitersmbg/zygisk/arm64-v8a.so")
+            if (!verified.isSuccess) throw IllegalStateException("Root manager did not stage the NyawitersMBG Zygisk module. " + install.combined)
+            Result.success(true)
+        } catch (error: Exception) {
+            Log.e(TAG, "Zygisk module installation failed", error)
+            Result.failure(error)
+        }
+    }
+
+    /**
      * Extracts the Vulkan driver `.so` from [driverZip] and applies it per-app via Root
      * WITHOUT modifying or reinstalling the target APK.
      */
@@ -248,6 +307,14 @@ class RootDriverManager(
                 "The current Zygisk Vulkan loader payload supports arm64-v8a only."
             }
             require(driverZip.isFile && driverZip.length() > 0L) { "Driver archive is missing or empty." }
+            val installedNow = ensureZygiskModuleInstalled().getOrElse {
+                return@withContext Result.failure(it)
+            }
+            if (installedNow) {
+                return@withContext Result.failure(
+                    IllegalStateException("NyawitersMBG Zygisk module was installed. Reboot Android once, then apply the driver again.")
+                )
+            }
 
             val config = JSONObject(configJson)
             val expectedDir = "$KAOS_ROOT_DIR/drivers/$packageName"
