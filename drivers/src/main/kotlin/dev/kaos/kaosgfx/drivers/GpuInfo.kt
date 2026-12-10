@@ -94,7 +94,7 @@ object GpuDetector {
         val result = AdrenoGpu(
             model = fallbackModel,
             gen = AdrenoGen.fromModelNumber(fallbackModel),
-            rawRenderer = sysfsRaw ?: eglRaw ?: "Adreno (${soc.ifBlank { "Unknown SoC" }})",
+            rawRenderer = sysfsRaw ?: eglRaw ?: "${Build.MANUFACTURER} ${Build.HARDWARE} GPU (${soc.ifBlank { "Unknown SoC" }})",
             socModel = soc,
             pageSizeKb = pageSizeKb
         )
