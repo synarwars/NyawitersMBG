@@ -29,8 +29,24 @@ data class GpuSupport(
     val tentativeGens: Set<AdrenoGen> = emptySet(),
     val specificModels: Set<Int> = emptySet(),
     val confidence: SupportConfidence = SupportConfidence.UNVERIFIED,
-    val note: String = ""
+    val note: String = "",
+    val supportedVendors: Set<GpuVendor> = emptySet(),
+    val supportedAbis: Set<String> = emptySet(),
+    val minAndroidApi: Int? = null,
+    val maxAndroidApi: Int? = null
 ) {
+    fun isCompatibleWith(gpu: UniversalGpuInfo): CompatibilityStatus {
+        if (gpu.vendor == GpuVendor.UNKNOWN || gpu.confidence == SupportConfidence.UNVERIFIED) {
+            return CompatibilityStatus.UNVERIFIED
+        }
+        if (supportedVendors.isEmpty()) {
+            return if (gpu.vendor == GpuVendor.QUALCOMM) CompatibilityStatus.UNVERIFIED
+                else CompatibilityStatus.UNVERIFIED
+        }
+        return if (gpu.vendor in supportedVendors) CompatibilityStatus.COMPATIBLE
+            else CompatibilityStatus.INCOMPATIBLE
+    }
+
     fun isCompatibleWith(gpu: AdrenoGpu): CompatibilityStatus {
         if (gpu.gen == AdrenoGen.UNKNOWN) return CompatibilityStatus.UNVERIFIED
         if (confidence == SupportConfidence.UNVERIFIED ||
@@ -64,6 +80,7 @@ data class GpuSupport(
                 return listOf("Unverified GPU")
             }
             val labels = mutableListOf<String>()
+            supportedVendors.forEach { labels.add(it.label) }
             if (specificModels.isNotEmpty()) {
                 val sorted = specificModels.sorted()
                 labels.add("Adreno " + sorted.joinToString("/"))
@@ -150,6 +167,30 @@ object GpuSupportParser {
      * 4. Release body markdown (handling `Unified: A6XX, A7XX, A8XX`, `For a7xx. Maybe a6xx.`, etc.).
      */
     fun parse(
+        assetName: String,
+        releaseName: String = "",
+        tagName: String = "",
+        bodyText: String = "",
+        sourceRepo: String = "",
+        siblingAssetNames: List<String> = emptyList()
+    ): GpuSupport {
+        val parsed = parseAdreno(assetName, releaseName, tagName, bodyText, sourceRepo, siblingAssetNames)
+        val text = "$assetName $releaseName $tagName $bodyText"
+        val vendors = linkedSetOf<GpuVendor>()
+        if (Regex("""\\b(adreno|qualcomm|qcom)\\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)) vendors += GpuVendor.QUALCOMM
+        if (Regex("""\\b(mali|immortalis|arm gpu)\\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)) vendors += GpuVendor.ARM
+        if (Regex("""\\b(xclipse|samsung gpu)\\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)) vendors += GpuVendor.SAMSUNG
+        if (Regex("""\\b(powervr|imagination)\\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)) vendors += GpuVendor.IMAGINATION
+        if (Regex("""\\b(nvidia|tegra|geforce)\\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)) vendors += GpuVendor.NVIDIA
+        if (Regex("""\\b(radeon|amd gpu)\\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)) vendors += GpuVendor.AMD
+        if (Regex("""\\b(intel iris|intel uhd|intel gpu)\\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)) vendors += GpuVendor.INTEL
+        val abis = Regex("""\\b(arm64-v8a|armeabi-v7a|x86_64|x86|riscv64)\\b""", RegexOption.IGNORE_CASE)
+            .findAll(text).map { it.value.lowercase() }.toSet()
+        val minApi = Regex("""(?:android|api)\\s*(?:>=|:)?\\s*(\\d{2})""", RegexOption.IGNORE_CASE).find(text)?.groupValues?.get(1)?.toIntOrNull()
+        return parsed.copy(supportedVendors = vendors, supportedAbis = abis, minAndroidApi = minApi)
+    }
+
+    private fun parseAdreno(
         assetName: String,
         releaseName: String = "",
         tagName: String = "",
