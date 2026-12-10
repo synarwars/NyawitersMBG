@@ -145,4 +145,22 @@ class GpuSupportParserTest {
         assertEquals(CompatibilityStatus.TENTATIVE, support.isCompatibleWith(adreno650))
         assertEquals(CompatibilityStatus.INCOMPATIBLE, support.isCompatibleWith(adreno825))
     }
+
+    @Test
+    fun universalGpuDetectionAndVendorAbiMetadataAreNotAdrenoOnly() {
+        val mali = UniversalGpuDetector.detect("Mali-G78", manufacturer = "Example", hardware = "mt6893")
+        assertEquals(GpuVendor.ARM, mali.vendor)
+        assertEquals("mali-g78", mali.model.lowercase())
+
+        val support = GpuSupportParser.parse(
+            assetName = "Vendor-Neutral-Build.zip",
+            releaseName = "Mali and Xclipse package",
+            bodyText = "Targets ARM Mali, Samsung Xclipse; ABI arm64-v8a and x86_64"
+        )
+        assertTrue(support.supportedVendors.contains(GpuVendor.ARM))
+        assertTrue(support.supportedVendors.contains(GpuVendor.SAMSUNG))
+        assertTrue(support.supportedAbis.contains("arm64-v8a"))
+        assertTrue(support.supportedAbis.contains("x86_64"))
+        assertEquals(CompatibilityStatus.COMPATIBLE, support.isCompatibleWith(mali))
+    }
 }
