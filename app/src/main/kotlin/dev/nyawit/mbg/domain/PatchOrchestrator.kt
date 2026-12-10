@@ -179,44 +179,11 @@ class PatchOrchestrator(
         driver: DriverMetadata,
         onProgress: (step: String, progress: Float) -> Unit
     ): Result<Unit> = withContext(Dispatchers.IO) {
-        try {
-            onProgress("Preparing ${driver.name} for Root zero-patch injection...", 0.15f)
-            val readyDriver = ensureDriverDownloaded(driver, onProgress, baseProgress = 0.2f, span = 0.35f)
-                .getOrElse { return@withContext Result.failure(it) }
-
-            val driverZip = resolveLocalDriverZip(readyDriver)
-                ?: return@withContext Result.failure(IllegalStateException("Driver archive not found on disk: ${readyDriver.fileName}"))
-
-            onProgress("Resolving system GraphicsEnvironment carrier...", 0.6f)
-            val carrier = privilegedClient.rootDriverManager.resolveCarrierPackage()
-                .getOrElse { return@withContext Result.failure(it) }
-
-            val configJson = driverManager.buildConfigJson(
-                targetPackage = game.packageName,
-                driver = readyDriver,
-                mode = "root",
-                carrierPackage = carrier.packageName
+        Result.failure(
+            UnsupportedOperationException(
+                "Root driver apply is disabled until isolated carrier overlays, verified backups, and rollback are implemented."
             )
-
-            onProgress("Staging Vulkan HAL into ${carrier.packageName} & opting in ${game.appName} (Zero APK Patch)...", 0.8f)
-            val applyRes = privilegedClient.rootDriverManager.applyRootDriver(
-                packageName = game.packageName,
-                driverZip = driverZip,
-                libraryNameHint = readyDriver.libraryName,
-                configJson = configJson,
-            )
-            if (applyRes.isFailure) {
-                return@withContext Result.failure(
-                    applyRes.exceptionOrNull() ?: RuntimeException("Root driver injection failed")
-                )
-            }
-
-            onProgress("Root driver active for ${game.appName} (original APK untouched)!", 1.0f)
-            Result.success(Unit)
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to apply root driver for ${game.packageName}", e)
-            Result.failure(e)
-        }
+        )
     }
 
     suspend fun unpatchGame(
