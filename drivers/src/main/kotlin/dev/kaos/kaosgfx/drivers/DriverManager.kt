@@ -26,7 +26,7 @@ class DriverManager(private val context: Context) {
         try {
             val sourceName = File(fileName).name
             val isStandaloneLibrary = sourceName.endsWith(".so", ignoreCase = true)
-            if (!isStandaloneLibrary && !sourceName.endsWith(".zip", ignoreCase = true)) {
+            if (!isStandaloneLibrary && !listOf(".zip", ".adpkg", ".apk").any { sourceName.endsWith(it, ignoreCase = true) }) {
                 return@withContext Result.failure(IllegalArgumentException("Choose a driver ZIP archive or a native .so library."))
             }
             val archiveName = if (isStandaloneLibrary) "${sourceName.substringBeforeLast('.')} - imported.zip".replace(" ", "_") else sourceName
