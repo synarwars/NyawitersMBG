@@ -146,6 +146,8 @@ object DriverArtifactScanner {
         val warnings = mutableListOf<String>()
         val allFiles = mutableListOf<String>()
         val fileTypes = linkedMapOf<String, Int>()
+        val textFiles = mutableListOf<String>()
+        val textContents = linkedMapOf<String, String>()
         var count = 0
         try {
             ZipFile(file).use { zip ->
