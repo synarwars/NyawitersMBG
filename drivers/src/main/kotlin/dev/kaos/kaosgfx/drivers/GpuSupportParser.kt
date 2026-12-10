@@ -97,8 +97,8 @@ data class GpuSupport(
 
     val badgeLabels: List<String>
         get() {
-            if (confidence == SupportConfidence.UNVERIFIED ||
-                (supportedGens.isEmpty() && tentativeGens.isEmpty())
+            if ((confidence == SupportConfidence.UNVERIFIED && supportedVendors.isEmpty()) ||
+                (supportedGens.isEmpty() && tentativeGens.isEmpty() && supportedVendors.isEmpty())
             ) {
                 return listOf("Unverified GPU")
             }
