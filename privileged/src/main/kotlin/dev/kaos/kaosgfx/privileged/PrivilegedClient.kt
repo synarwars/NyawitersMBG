@@ -46,25 +46,6 @@ class PrivilegedClient(private val context: Context) {
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    init {
-        // Keep Shizuku state live when its service starts, reconnects, or stops.
-        try {
-            Shizuku.addBinderReceivedListenerSticky {
-                checkStatus()
-            }
-            Shizuku.addBinderDeadListener {
-                _shizukuState.value = ShizukuState.UNAVAILABLE
-                recomputeOperatingMode()
-                privilegedService = null
-                connectionDeferred?.cancel()
-                connectionDeferred = null
-            }
-            checkStatus()
-        } catch (error: Exception) {
-            Log.w(TAG, "Shizuku binder listeners could not be registered yet", error)
-        }
-    }
-
     private val _shizukuState = MutableStateFlow(ShizukuState.UNAVAILABLE)
     val shizukuState: StateFlow<ShizukuState> = _shizukuState
 
@@ -108,6 +89,25 @@ class PrivilegedClient(private val context: Context) {
             Log.w(TAG, "PrivilegedService disconnected: $name")
             privilegedService = null
             connectionDeferred = null
+        }
+    }
+
+    init {
+        // Keep Shizuku state live when its service starts, reconnects, or stops.
+        try {
+            Shizuku.addBinderReceivedListenerSticky {
+                checkStatus()
+            }
+            Shizuku.addBinderDeadListener {
+                _shizukuState.value = ShizukuState.UNAVAILABLE
+                recomputeOperatingMode()
+                privilegedService = null
+                connectionDeferred?.cancel()
+                connectionDeferred = null
+            }
+            checkStatus()
+        } catch (error: Exception) {
+            Log.w(TAG, "Shizuku binder listeners could not be registered yet", error)
         }
     }
 
