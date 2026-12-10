@@ -1,6 +1,7 @@
 package dev.nyawit.mbg.drivers
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -24,13 +25,13 @@ class DriverManagerTest {
 
         val config = DriverConfig(
             driverDir = expectedDir,
-            driverName = driver.libraryName,
-            enableAngle = true
+            driverName = driver.libraryName
         )
 
         assertEquals(expectedDir, config.driverDir)
         assertEquals("libvulkan_freedreno.so", config.driverName)
-        assertTrue(config.enableAngle)
+        val configJson = kotlinx.serialization.json.Json.encodeToString(DriverConfig.serializer(), config)
+        assertFalse(configJson.contains("enableAngle"))
     }
 
     @Test
