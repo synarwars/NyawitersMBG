@@ -39,10 +39,11 @@ data class GpuSupport(
         if (gpu.vendor == GpuVendor.UNKNOWN || gpu.confidence == SupportConfidence.UNVERIFIED) {
             return CompatibilityStatus.UNVERIFIED
         }
-        if (gpu.vendor !in supportedVendors) return CompatibilityStatus.UNVERIFIED
+        if (supportedVendors.isEmpty()) return CompatibilityStatus.UNVERIFIED
+        if (gpu.vendor !in supportedVendors) return CompatibilityStatus.INCOMPATIBLE
         if (gpu.vendor == GpuVendor.QUALCOMM) {
-            val model = Regex("""(?i)adreno\\s*(?:\\(tm\\)\\s*)?(\\d{3})""").find(gpu.renderer)?.groupValues?.get(1)?.toIntOrNull()
-                ?: Regex("""(?i)adreno\\s*(\\d{3})""").find(gpu.model)?.groupValues?.get(1)?.toIntOrNull()
+            val model = Regex("""(?i)adreno\s*(?:\(tm\)\s*)?(\d{3})""").find(gpu.renderer)?.groupValues?.get(1)?.toIntOrNull()
+                ?: Regex("""(?i)adreno\s*(\d{3})""").find(gpu.model)?.groupValues?.get(1)?.toIntOrNull()
                 ?: return CompatibilityStatus.UNVERIFIED
             val adreno = AdrenoGpu(model, AdrenoGen.fromModelNumber(model), gpu.renderer, gpu.socModel)
             return isCompatibleWith(adreno)
