@@ -89,10 +89,15 @@ class PatchOrchestrator(
                 validateApkArchive(File(path), "Split APK ${index + 1}")
             }
 
-            val outputRoot = File(getWorkDir(), "prepared-patches")
-            if ((!outputRoot.exists() && !outputRoot.mkdirs()) || !outputRoot.isDirectory || !outputRoot.canWrite()) {
-                throw IllegalStateException("Patch output directory is not writable: ${outputRoot.absolutePath}")
-            }
+            val publicOutput = File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                "NyawitersMBG/prepared-patches"
+            )
+            val privateOutput = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+                ?.let { File(it, "NyawitersMBG/prepared-patches") }
+            val outputRoot = listOfNotNull(publicOutput, privateOutput).firstOrNull { candidate ->
+                (candidate.isDirectory || candidate.mkdirs()) && candidate.canWrite()
+            } ?: throw IllegalStateException("No writable patch output directory is available.")
             val stamp = System.currentTimeMillis()
             val staging = File(outputRoot, ".${game.packageName}-$stamp.tmp")
             val completed = File(outputRoot, "${game.packageName}-$stamp")
