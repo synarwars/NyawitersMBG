@@ -236,7 +236,6 @@ class RootDriverManager(
         driverZip: File,
         libraryNameHint: String,
         configJson: String,
-        enableAngle: Boolean
     ): Result<CarrierInfo> = withContext(Dispatchers.IO) {
         val carrier = resolveCarrierPackage().getOrElse { return@withContext Result.failure(it) }
 
@@ -260,7 +259,6 @@ class RootDriverManager(
         // Vulkan ICD (vulkan.*.so) and no standalone GLES driver, ANGLE must be enabled for opted-in
         // packages so libEGL.so routes OpenGL ES calls onto the custom Vulkan driver instead of aborting.
         val srcPath = extractedSo.absolutePath
-        updateAngleSettingRoot(packageName, AngleDriverType.ANGLE)
         writeRootDriverConfigs(packageName, configJson)
 
         val script = """
@@ -428,7 +426,6 @@ class RootDriverManager(
         """.trimIndent()
 
         val res = execRoot(script)
-        updateAngleSettingRoot(packageName, AngleDriverType.DEFAULT)
 
         if (res.isSuccess) {
             Result.success(Unit)
