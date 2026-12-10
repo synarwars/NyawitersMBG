@@ -88,6 +88,19 @@ jobs:
           test -s app/build/outputs/apk/debug/app-debug.apk
           echo "APK Debug berhasil dibuat."
 
+      - name: Verify Vulkan Probe APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s spike/vkprobe/build/outputs/apk/debug/vkprobe-debug.apk
+          echo "Vulkan probe APK successfully built."
+
+      - name: Upload Vulkan Probe APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: NyawitersMBG-vkprobe-debug-apk
+          path: spike/vkprobe/build/outputs/apk/debug/vkprobe-debug.apk
+
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
