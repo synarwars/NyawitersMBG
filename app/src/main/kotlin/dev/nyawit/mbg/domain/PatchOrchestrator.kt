@@ -37,7 +37,7 @@ class PatchOrchestrator(
                 SecurityException("Cannot apply a driver to ${game.appName}: ${game.denylistReason}")
             )
         }
-        if (!privilegedClient.isRootModeActive()) {
+        if (!privilegedClient.hasRootExecutionAvailable()) {
             return@withContext Result.failure(
                 IllegalStateException("Root access with an active Zygisk-capable manager is required for per-app driver injection. Shizuku remains available for diagnostics and supported file operations.")
             )
@@ -55,7 +55,7 @@ class PatchOrchestrator(
         driver: DriverMetadata,
         onProgress: (step: String, progress: Float) -> Unit
     ): Result<Unit> = withContext(Dispatchers.IO) {
-        if (!privilegedClient.isRootModeActive()) {
+        if (!privilegedClient.hasRootExecutionAvailable()) {
             return@withContext Result.failure(IllegalStateException("Root/Zygisk mode is not active."))
         }
         try {
